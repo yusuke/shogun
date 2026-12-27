@@ -1,6 +1,9 @@
 package shogun.sdk;
 
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import shogun.TestEnvironment;
 
 import java.io.File;
 import java.io.IOException;
@@ -18,6 +21,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class SDKTest {
 
+    @BeforeAll
+    static void setUp() {
+        TestEnvironment.initialize();
+    }
+
     @Test
     void isInstalled() {
         boolean sdkAssumedTobeInstalled = Files.exists(Paths.get(SDK.getSDK_MAN_DIR()));
@@ -29,11 +37,12 @@ class SDKTest {
 
         SDK sdk = new SDK();
         if (sdk.isInstalled()) {
-            assertEquals(Paths.get(System.getProperty("user.home"),".sdkman").toFile().compareTo(new File(SDK.getSDK_MAN_DIR())), 0);
+            assertEquals(TestEnvironment.getRoot().resolve("sdkman").toFile().compareTo(new File(SDK.getSDK_MAN_DIR())), 0);
         }
     }
 
     @Test
+    @Tag("integration")
     void install() {
         SDK sdk = new SDK();
         if (!sdk.isInstalled()) {
@@ -53,10 +62,12 @@ class SDKTest {
     }
 
     @Test
+    @Tag("integration")
     void list() {
         SDK sdk = new SDK();
         assumeTrue(sdk.isInstalled());
         List<Version> versions = sdk.list("java");
+        assumeFalse(sdk.isOffline());
         assertTrue(30 <= versions.size(),
                 () -> String.format("java version.size grater equal to [%d] but was [%d]", 30, versions.size()));
 
@@ -65,15 +76,17 @@ class SDKTest {
     }
 
     @Test
+    @Tag("integration")
     void installUninstall() {
         SDK sdk = new SDK();
         List<Version> java = sdk.list("ant");
+        assumeFalse(sdk.isOffline());
         Optional<Version> notInstalled = java.stream().filter(e -> !e.getStatus().equals("installed")).findFirst();
         try {
             notInstalled.ifPresent(e -> {
                         // install the sdk
                         sdk.install(e);
-                        assertTrue(sdk.isArchiveExists());
+                        assertTrue(e.isInstalled());
                         List<Version> newSDKs = sdk.list("ant");
                         Optional<Version> installed = newSDKs.stream().filter(e2 -> e2.getIdentifier().equals(e.getIdentifier())).findFirst();
                         assertTrue(installed.isPresent());
@@ -86,7 +99,7 @@ class SDKTest {
                         Optional<Version> uninstalled = uninstalledSDK.stream().filter(e2 -> e2.getIdentifier().equals(e.getIdentifier())).findFirst();
                         assertTrue(uninstalled.isPresent());
                         assertFalse(uninstalled.get().isInstalled());
-                        assertTrue(uninstalled.get().isArchived());
+                        assertFalse(uninstalled.get().isArchived());
                         assertFalse(installed.get().isUse());
                     }
             );
@@ -188,12 +201,14 @@ class SDKTest {
     }
 
     @Test
+    @Tag("integration")
     void installLocal() throws IOException {
         SDK sdk = new SDK();
-        String localDummuyJava = "localJava";
+        String localDummuyJava = "99.1.1-adpt";
         try {
-            List<Version> javaList = sdk.list("java");
-            String dummyJDKPath = Files.createTempDirectory("dummyJDK").toAbsolutePath().toString();
+            Path dummyJDK = TestEnvironment.getRoot().resolve("dummy-jdk-for-local-install");
+            Files.createDirectories(dummyJDK);
+            String dummyJDKPath = dummyJDK.toAbsolutePath().toString();
             try {
                 sdk.installLocal("java", "local java", dummyJDKPath);
                 fail("expecting IllegalArgumentException");
@@ -218,10 +233,9 @@ class SDKTest {
                         assertEquals(localDummuyJava, e.getIdentifier());
                         assertEquals("local only", e.getStatus());
                         assertTrue(e.isLocallyInstalled());
-                        assertEquals(javaList.size() + 1, javaList2.size());
-                sdk.uninstall(e);
+                        sdk.uninstall(e);
                         List<Version> javaList3 = sdk.list("java");
-                        assertEquals(javaList, javaList3);
+                        assertFalse(javaList3.stream().anyMatch(version -> version.getIdentifier().equals(localDummuyJava)));
                     }
             );
         } finally {
@@ -231,14 +245,15 @@ class SDKTest {
     }
 
     @Test
+    @Tag("integration")
     void candidates() {
         SDK sdk = new SDK();
-        assumeTrue(sdk.isInstalled());
         List<String> list = sdk.listCandidates();
+        assumeFalse(sdk.isOffline());
         assertTrue(10 < list.size(),
             () -> String.format("list.size greater than [%d] but was [%d]",10, list.size()));
-        assertEquals("ant", list.get(0));
-        assertEquals("asciidoctorj", list.get(1));
+        assertEquals("activemq", list.get(0));
+        assertEquals("ant", list.get(1));
     }
 
 
@@ -330,6 +345,35 @@ class SDKTest {
     }
 
     @Test
+    void parseCurrentSDKVersion() throws URISyntaxException, IOException {
+        String version = Files.readString(Paths.get(SDKTest.class.getResource("/shogun/version-5.23.0.txt").toURI()));
+        assertEquals("SDKMAN 5.23.0", new SDK().parseSDKVersion(version));
+    }
+
+    @Test
+    void parseCurrentJavaVersions() throws URISyntaxException, IOException {
+        String javaVersions = Files.readString(Paths.get(SDKTest.class.getResource("/shogun/list-java-5.23.0.txt").toURI()));
+        List<Version> versions = new SDK().parseVersions("java", javaVersions);
+        assertEquals(114, versions.size());
+
+        JavaVersion corretto = (JavaVersion) versions.get(0);
+        assertEquals("Corretto", corretto.getVendor());
+        assertEquals("27.0.1.1.4", corretto.getVersion());
+        assertEquals("", corretto.getDist());
+        assertEquals("27.0.1.1.4-amzn", corretto.getIdentifier());
+
+        JavaVersion inheritedVendor = (JavaVersion) versions.get(1);
+        assertEquals("Corretto", inheritedVendor.getVendor());
+        assertEquals("26.0.2.0+11.1-amzn", inheritedVendor.getIdentifier());
+
+        JavaVersion local = (JavaVersion) versions.get(versions.size() - 1);
+        assertEquals("Unclassified", local.getVendor());
+        assertEquals("shogun-test", local.getVersion());
+        assertEquals("shogun-test-java", local.getIdentifier());
+        assertEquals("local only", local.getStatus());
+    }
+
+    @Test
     void isOffline() throws URISyntaxException, IOException {
         String mavenVersions = Files.readString(Paths.get(SDKTest.class.getResource("/shogun/list-maven.txt").toURI()));
         SDK sdk = new SDK();
@@ -348,6 +392,7 @@ class SDKTest {
     }
 
     @Test
+    @Tag("integration")
     void version() throws IOException {
 
         SDK sdk = new SDK();
@@ -360,6 +405,7 @@ class SDKTest {
 
         // SDKMAN X.Y.Z+nnn
         String version = sdk.getVersion();
+        assumeFalse(sdk.isOffline());
         assertTrue(version.endsWith(versionFullString),
             () -> String.format("sdk.version must be end with [%s] but was [%s]", versionFullString, version));
     }

@@ -133,7 +133,11 @@ public class TaskTray {
     private CountDownLatch dukeLatch = new CountDownLatch(0);
 
     void waitForActionToFinish() throws InterruptedException {
-        dukeLatch.await(60, TimeUnit.SECONDS);
+        waitForActionToFinish(60, TimeUnit.SECONDS);
+    }
+
+    boolean waitForActionToFinish(long timeout, TimeUnit unit) throws InterruptedException {
+        return dukeLatch.await(timeout, unit);
     }
 
     class DukeThread extends Thread {

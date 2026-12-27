@@ -2,7 +2,10 @@ package shogun.task;
 
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import shogun.TestEnvironment;
 import shogun.sdk.SDK;
 
 import java.awt.*;
@@ -16,17 +19,29 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+@Tag("integration")
 class TaskTrayTest {
     private TaskTray taskTray;
     private Path dummyJDK;
     private List<String> toBeUninstalled = new ArrayList<>();
     private String candidateStr;
 
+    @BeforeAll
+    static void setUp() {
+        TestEnvironment.initialize();
+    }
+
     @Test
     void showTray() throws InterruptedException, IOException {
+        assumeFalse(GraphicsEnvironment.isHeadless());
+        SDK sdk = new SDK();
+        sdk.list("java");
+        assumeFalse(sdk.isOffline());
         String dummyJDKVersion = "15.1";
         String dummyJDKVendor = "AdoptOpenJDK";
         dummyJDK = createDummyJDK(dummyJDKVendor, dummyJDKVersion);
@@ -34,11 +49,10 @@ class TaskTrayTest {
         taskTray = new TaskTray();
         taskTray.skipConfirmation = true;
         taskTray.show();
-        taskTray.waitForActionToFinish();
+        waitForTaskToFinish();
         Element rootMenu = $(taskTray.popup);
         Element availableCandidates = $(taskTray.availableCandidatesMenu);
 
-        SDK sdk = new SDK();
         List<String> installedCandidates = sdk.getInstalledCandidates();
         // number of installed candidates + Other candidates + SDKMAN version + Shogun version + Quit
         int menuCount = 4;
@@ -65,7 +79,7 @@ class TaskTrayTest {
             assertEquals(3, dummyJDKMenu.getItemCount());
             // register the JDK
             dummyJDKMenu.getLast().click();
-            taskTray.waitForActionToFinish();
+            waitForTaskToFinish();
 
             Element javaMenu2;
             javaMenu2 = rootMenu.findMenuContains("java");
@@ -78,7 +92,7 @@ class TaskTrayTest {
             Element dummyJDKMenu2 = javaMenu.findMenuContains(dummyJDKVersion);
             // uninstall the jdk
             dummyJDKMenu2.getLast().click();
-            taskTray.waitForActionToFinish();
+            waitForTaskToFinish();
         }
 
         int popupItemCount = rootMenu.getItemCount();
@@ -96,7 +110,7 @@ class TaskTrayTest {
         rootMenu.dumpLabels();
 
         installMenu.click();
-        taskTray.waitForActionToFinish();
+        waitForTaskToFinish();
 
         System.out.printf("Finished %s:%s installation%n", candidateStr, candidateVersion);
         rootMenu.dumpLabels();
@@ -108,7 +122,7 @@ class TaskTrayTest {
         Element makeDefaultMenu = rootMenu.findMenuContains(candidateStr).findMenuContains(candidateVersion).findMenu(Messages.makeDefault);
         if (makeDefaultMenu != null) {
             makeDefaultMenu.click();
-            taskTray.waitForActionToFinish();
+            waitForTaskToFinish();
         }
 
         Element secondVersion = installedCandidate.getLast();
@@ -118,10 +132,10 @@ class TaskTrayTest {
         toBeUninstalled.add(thirdVersionLabel);
         Element thirdVersionInstallMenu = secondVersion.findMenu(Messages.install);
         thirdVersionInstallMenu.click();
-        taskTray.waitForActionToFinish();
+        waitForTaskToFinish();
         // make the third version default
         rootMenu.findMenuContains(candidateStr).findMenuContains(thirdVersionLabel).findMenu(Messages.makeDefault).click();
-        taskTray.waitForActionToFinish();
+        waitForTaskToFinish();
 
         List<String> labels = rootMenu.findMenuContains(candidateStr).labels();
         // only 1 version is marked as default
@@ -149,7 +163,7 @@ class TaskTrayTest {
         System.out.printf("Uninstalling %s%n", candidateVersionToBeUninstalledMenu.getLabel());
         rootMenu.dumpLabels();
         uninstallMenu.click();
-        taskTray.waitForActionToFinish();
+        waitForTaskToFinish();
 
         // wait for EventQueue to update menu items
         System.out.printf("Uninstalled %s%n", candidateVersionToBeUninstalledMenu.getLabel());
@@ -158,7 +172,7 @@ class TaskTrayTest {
         assertEquals(availableItemCount - 1, availableCandidates.getItemCount());
 
         rootMenu.findMenuContains(candidateStr).findMenuContains(thirdVersionLabel).findMenu(Messages.uninstall).click();
-        taskTray.waitForActionToFinish();
+        waitForTaskToFinish();
         assertEquals(popupItemCount, rootMenu.getItemCount());
         assertEquals(availableItemCount, availableCandidates.getItemCount());
 
@@ -169,12 +183,16 @@ class TaskTrayTest {
 
         // click refresh menu
         $(taskTray.versionMenu).findMenu(Messages.refresh).click();
-        taskTray.waitForActionToFinish();
+        waitForTaskToFinish();
         assertEquals(installedCandidates.size() + menuCount, rootMenu.getItemCount(), "showing all installed candidates");
         assertEquals(numberOfAvailableCandidates, availableCandidates.getItemCount(), "showing all available candidates");
         assertEquals(numberOfAvailableVersions, rootMenu.getItem(0).getItemCount());
 
 
+    }
+
+    private void waitForTaskToFinish() throws InterruptedException {
+        assertTrue(taskTray.waitForActionToFinish(5, TimeUnit.MINUTES), "Timed out while waiting for TaskTray work");
     }
 
     @AfterEach
@@ -184,11 +202,13 @@ class TaskTrayTest {
             // ensure the version is uninstalled
             SDK.runSDK("uninstall " + candidateStr + " " + versionStr);
         }
-        //noinspection ResultOfMethodCallIgnored
-        Files.walk(dummyJDK)
-                .sorted(Comparator.reverseOrder())
-                .map(Path::toFile)
-                .forEach(File::delete);
+        if (dummyJDK != null) {
+            //noinspection ResultOfMethodCallIgnored
+            Files.walk(dummyJDK)
+                    .sorted(Comparator.reverseOrder())
+                    .map(Path::toFile)
+                    .forEach(File::delete);
+        }
     }
 
     Element $(Menu menu) {
@@ -281,11 +301,10 @@ class TaskTrayTest {
 
     @NotNull
     private static Path createDummyJDK(String dummyVendor, String version) throws IOException {
-        String home = System.getProperty("user.home");
         long time = System.currentTimeMillis();
-        Path dummyJDKHome = Path.of(home + "/Downloads/shogun_dummyJDK" + time);
-        Path bin = Path.of(home + "/Downloads/shogun_dummyJDK" + time + "/Contents/Home/bin");
-        Path dummyJava = Path.of(home + "/Downloads/shogun_dummyJDK" + time + "/Contents/Home/bin/java");
+        Path dummyJDKHome = TestEnvironment.getJdkScanDirs().get(2).resolve("shogun_dummyJDK" + time);
+        Path bin = dummyJDKHome.resolve("Contents/Home/bin");
+        Path dummyJava = bin.resolve("java");
         List<String> strings = Arrays.asList("#!/bin/sh",
                 "echo openjdk version \\\"11.0.3\\\" 2019-04-16",
                 String.format("echo OpenJDK Runtime Environment %s \\(build %s\\)", dummyVendor, version),

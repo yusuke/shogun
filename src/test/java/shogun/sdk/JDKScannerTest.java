@@ -2,8 +2,10 @@ package shogun.sdk;
 
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
+import shogun.TestEnvironment;
 import shogun.logging.LoggerFactory;
 
 import java.io.File;
@@ -19,31 +21,17 @@ class JDKScannerTest {
     private final static Logger logger = LoggerFactory.getLogger();
 
     @BeforeAll
-    static void before() throws IOException {
-        List<NotRegisteredVersion> test = JDKScanner.scan();
-        for (NotRegisteredVersion notRegisteredVersion : test) {
-            if (notRegisteredVersion.getPath().contains("Contents/Home")) {
-                //noinspection ResultOfMethodCallIgnored
-                Files.walk(Path.of(notRegisteredVersion.getPath()))
-                        .sorted(Comparator.reverseOrder())
-                        .map(Path::toFile)
-                        .forEach(File::delete);
-            }
-        }
+    static void before() {
+        TestEnvironment.initialize();
     }
 
     @Test
+    @Tag("integration")
     void scan() throws IOException {
         String vendor = "AdoptOpenJDK";
         String[] versions = {
-                // "15.0.1",
-                "15.0.2", "15.0.3", "15.0.4"};
-        File[] files = {
-                // requires administration privilege
-                // new File("/Library/Java/JavaVirtualMachines"),
-                new File(System.getProperty("user.home")),
-                new File(System.getProperty("user.home") + File.separator + "Library/Java/JavaVirtualMachines"),
-                new File(System.getProperty("user.home") + File.separator + "Downloads")};
+                "99.0.2-adpt", "99.0.3-adpt", "99.0.4-adpt"};
+        File[] files = TestEnvironment.getJdkScanDirs().stream().map(Path::toFile).toArray(File[]::new);
         deleteSymbolicLinks(versions);
 
         List<NotRegisteredVersion> before = JDKScanner.scan();
@@ -66,7 +54,7 @@ class JDKScannerTest {
                 logger.debug("found:" + notRegisteredVersion.getPath());
             }
             for (String version : versions) {
-                Optional<NotRegisteredVersion> first = scan.stream().filter(e -> e.getVersion().equals(version)).findFirst();
+                Optional<NotRegisteredVersion> first = scan.stream().filter(e -> e.getIdentifier().equals(version)).findFirst();
                 assertTrue(first.isPresent());
                 NotRegisteredVersion jdkToRegister = first.get();
                 sdk.install(jdkToRegister);
@@ -96,7 +84,7 @@ class JDKScannerTest {
         if (registeredJavaVersions != null) {
             for (File registeredJavaVersion : registeredJavaVersions) {
                 for (String version : versions) {
-                    if ((registeredJavaVersion.getName()).equals(version + "-adpt")) {
+                    if (registeredJavaVersion.getName().equals(version)) {
                         Files.delete(registeredJavaVersion.toPath());
                     }
                 }
@@ -107,9 +95,9 @@ class JDKScannerTest {
     @NotNull
     private static Path createDummyJDK(File file, String dummyVendor, String version) throws IOException {
         long time = System.currentTimeMillis();
-        Path dummyJDKHome = Path.of(file.getAbsolutePath() + "/shogun_dummyJDK" + time);
-        Path bin = Path.of(file.getAbsolutePath() + "/shogun_dummyJDK" + time + "/Contents/Home/bin");
-        Path dummyJava = Path.of(file.getAbsolutePath() + "/shogun_dummyJDK" + time + "/Contents/Home/bin/java");
+        Path dummyJDKHome = file.toPath().resolve("shogun_dummyJDK" + time);
+        Path bin = dummyJDKHome.resolve("Contents/Home/bin");
+        Path dummyJava = bin.resolve("java");
         List<String> strings = Arrays.asList("#!/bin/sh",
                 "echo openjdk version \\\"11.0.3\\\" 2019-04-16",
                 String.format("echo OpenJDK Runtime Environment %s \\(build %s\\)", dummyVendor, version),

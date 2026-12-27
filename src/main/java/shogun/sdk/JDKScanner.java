@@ -6,6 +6,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -13,12 +14,20 @@ import java.util.regex.Pattern;
 public class JDKScanner {
     public static List<NotRegisteredVersion> scan() {
         List<File> result = new ArrayList<>();
-        Platform.isMac(() -> {
-            result.addAll(searchJDKs(new File("/Library/Java/JavaVirtualMachines")));
-            result.addAll(searchJDKs(new File(System.getProperty("user.home"))));
-            result.addAll(searchJDKs(new File(System.getProperty("user.home") + File.separator + "Library/Java/JavaVirtualMachines")));
-            result.addAll(searchJDKs(new File(System.getProperty("user.home") + File.separator + "Downloads")));
-        });
+        String scanDirs = System.getProperty("shogun.jdk.scan.dirs");
+        if (scanDirs != null) {
+            Arrays.stream(scanDirs.split(Pattern.quote(File.pathSeparator)))
+                    .filter(directory -> !directory.isEmpty())
+                    .map(File::new)
+                    .forEach(directory -> result.addAll(searchJDKs(directory)));
+        } else {
+            Platform.isMac(() -> {
+                result.addAll(searchJDKs(new File("/Library/Java/JavaVirtualMachines")));
+                result.addAll(searchJDKs(new File(System.getProperty("user.home"))));
+                result.addAll(searchJDKs(new File(System.getProperty("user.home") + File.separator + "Library/Java/JavaVirtualMachines")));
+                result.addAll(searchJDKs(new File(System.getProperty("user.home") + File.separator + "Downloads")));
+            });
+        }
         List<NotRegisteredVersion> versionList = new ArrayList<>();
         List<String> localJDKPaths = SDK.listLocallyInstalledPaths();
         result.stream()

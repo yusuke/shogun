@@ -1,8 +1,11 @@
 package shogun.sdk;
 
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
+import shogun.TestEnvironment;
 import shogun.logging.LoggerFactory;
 
 import java.io.File;
@@ -16,15 +19,21 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("integration")
 class GraalUtilTest {
     private final static Logger logger = LoggerFactory.getLogger();
 
+    @BeforeAll
+    static void setUp() {
+        TestEnvironment.initialize();
+    }
+
     @Test
     void isGraal() throws IOException {
-        String baseDir = System.getProperty("user.home") + File.separator + "Downloads";
-        Path dummyJDK = createDummyGraal(new File(baseDir));
+        File baseDir = TestEnvironment.getJdkScanDirs().get(2).toFile();
+        Path dummyJDK = createDummyGraal(baseDir);
         NotRegisteredVersion notRegisteredVersion = new NotRegisteredVersion("GraalVM", "19.1.0",
-                "grl", "19.1.0-grl", new File(dummyJDK.toAbsolutePath() + "/Contents/Home"));
+                "grl", "19.1.0-grl", dummyJDK.resolve("Contents/Home").toFile());
         assertFalse(GraalUtil.isNativeImageCommandInstalled(notRegisteredVersion));
         assertTrue(GraalUtil.isGraal(notRegisteredVersion));
         GraalUtil.installNativeImageCommand(notRegisteredVersion);
