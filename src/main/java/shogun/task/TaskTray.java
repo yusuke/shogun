@@ -8,6 +8,8 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.StringSelection;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.text.MessageFormat;
 import java.util.List;
@@ -181,6 +183,33 @@ public class TaskTray {
     private final ImageIcon dialogIcon = new ImageIcon(Toolkit.getDefaultToolkit().createImage(ClassLoader.getSystemResource("images/duke-128x128.png")));
 
     private final TaskQueue taskQueue = new TaskQueue();
+
+    static int showConfirmationDialog(Window owner, Icon icon, String title, String message) {
+        JOptionPane optionPane = new JOptionPane(message, QUESTION_MESSAGE, JOptionPane.OK_CANCEL_OPTION, icon);
+        JDialog dialog = optionPane.createDialog(owner, title);
+        dialog.setAutoRequestFocus(true);
+        Platform.isMac(() -> {
+            if (Desktop.isDesktopSupported()
+                    && Desktop.getDesktop().isSupported(Desktop.Action.APP_REQUEST_FOREGROUND)) {
+                Desktop.getDesktop().requestForeground(true);
+            }
+        });
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowOpened(WindowEvent e) {
+                EventQueue.invokeLater(() -> {
+                    dialog.toFront();
+                    dialog.requestFocus();
+                    optionPane.selectInitialValue();
+                });
+            }
+        });
+        dialog.setVisible(true);
+        dialog.dispose();
+
+        Object value = optionPane.getValue();
+        return value instanceof Integer ? (Integer) value : JOptionPane.CLOSED_OPTION;
+    }
 
 
     public void show() {
@@ -368,9 +397,7 @@ public class TaskTray {
             String dialogMessage = isNotRegisteredJDK ? getMessage(Messages.confirmRegisterMessage, version.getCandidate(), version.getIdentifier(), version.getPath()) :
                     getMessage(Messages.confirmInstallMessage, version.getCandidate(), version.toString());
             int response = skipConfirmation ? JOptionPane.OK_OPTION :
-                    JOptionPane.showConfirmDialog(thisFrameMakesDialogsAlwaysOnTop,
-                            dialogMessage, dialogTitle, JOptionPane.OK_CANCEL_OPTION,
-                            QUESTION_MESSAGE, dialogIcon);
+                    showConfirmationDialog(thisFrameMakesDialogsAlwaysOnTop, dialogIcon, dialogTitle, dialogMessage);
             if (response == JOptionPane.OK_OPTION) {
                 execute(() -> {
                     logger.debug("Install: {}", version);
@@ -390,10 +417,9 @@ public class TaskTray {
 
         void uninstall(Version version, MenuItem uninstallItem) {
             int response = skipConfirmation ? JOptionPane.OK_OPTION :
-                    JOptionPane.showConfirmDialog(thisFrameMakesDialogsAlwaysOnTop,
-                            getMessage(Messages.confirmUninstallMessage, version.getCandidate(), version.toString()),
-                            getMessage(Messages.confirmUninstallTitle, version.getCandidate(), version.toString()), JOptionPane.OK_CANCEL_OPTION,
-                            QUESTION_MESSAGE, dialogIcon);
+                    showConfirmationDialog(thisFrameMakesDialogsAlwaysOnTop, dialogIcon,
+                            getMessage(Messages.confirmUninstallTitle, version.getCandidate(), version.toString()),
+                            getMessage(Messages.confirmUninstallMessage, version.getCandidate(), version.toString()));
             if (response == JOptionPane.OK_OPTION) {
                 invokeLater(() -> uninstallItem.setEnabled(false));
                 execute(() -> {
