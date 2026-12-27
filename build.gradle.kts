@@ -3,6 +3,9 @@ import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.Exec
 import org.gradle.language.jvm.tasks.ProcessResources
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 plugins {
     java
@@ -73,6 +76,8 @@ tasks.register<Exec>("packageApp") {
     dependsOn(tasks.named("jar"))
     workingDir = projectDir
 
+    var stagingDirectory: java.io.File? = null
+
     doFirst {
         val osName = System.getProperty("os.name").lowercase()
         val (jpackageName, argumentFile) = when {
@@ -82,14 +87,15 @@ tasks.register<Exec>("packageApp") {
             else -> throw GradleException("Unsupported operating system for jpackage: $osName")
         }
         val inputDirectory = layout.buildDirectory.dir("jpackage-input").get().asFile
-        val destinationDirectory = layout.buildDirectory.dir("jpackage").get().asFile
-        project.delete(inputDirectory, destinationDirectory)
+        project.delete(inputDirectory)
         inputDirectory.mkdirs()
+        val buildDirectory = layout.buildDirectory.get().asFile
+        buildDirectory.mkdirs()
+        stagingDirectory = Files.createTempDirectory(buildDirectory.toPath(), "jpackage-staging-").toFile()
         project.copy {
             from(tasks.named<Jar>("jar").get().archiveFile)
             into(inputDirectory)
         }
-        destinationDirectory.mkdirs()
 
         val executable = file("${System.getProperty("java.home")}/bin/$jpackageName")
         commandLine(
@@ -98,16 +104,53 @@ tasks.register<Exec>("packageApp") {
             "--input", inputDirectory.absolutePath,
             "--main-jar", tasks.named<Jar>("jar").get().archiveFileName.get(),
             "--main-class", "shogun.Shogun",
-            "--dest", destinationDirectory.absolutePath,
+            "--dest", stagingDirectory!!.absolutePath,
             "--name", "Shogun",
             "--app-version", project.version.toString(),
             "--vendor", "Yusuke Yamamoto",
             "--copyright", "Yusuke Yamamoto",
             "--add-modules", "java.base,java.desktop,java.naming",
+            "--jlink-options", "--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress zip-6",
             "--java-options", "-Xmx12m",
             "--java-options", "-Xms12m",
             "--java-options", "-XX:+UseSerialGC",
             "@${argumentFile.absolutePath}"
         )
+    }
+
+    doLast {
+        val stagedOutput = requireNotNull(stagingDirectory)
+        val destinationDirectory = layout.buildDirectory.dir("jpackage").get().asFile
+        val buildDirectory = layout.buildDirectory.get().asFile
+        val backupDirectory = Files.createTempDirectory(buildDirectory.toPath(), "jpackage-previous-").toFile()
+        Files.delete(backupDirectory.toPath())
+
+        fun moveDirectory(source: java.io.File, destination: java.io.File) {
+            try {
+                Files.move(source.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(source.toPath(), destination.toPath())
+            }
+        }
+
+        val previousOutputExists = destinationDirectory.exists()
+        if (previousOutputExists) {
+            moveDirectory(destinationDirectory, backupDirectory)
+        }
+        try {
+            moveDirectory(stagedOutput, destinationDirectory)
+        } catch (failure: Exception) {
+            if (previousOutputExists) {
+                try {
+                    moveDirectory(backupDirectory, destinationDirectory)
+                } catch (restoreFailure: Exception) {
+                    failure.addSuppressed(restoreFailure)
+                }
+            }
+            throw failure
+        }
+        if (previousOutputExists) {
+            project.delete(backupDirectory)
+        }
     }
 }

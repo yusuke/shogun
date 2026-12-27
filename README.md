@@ -27,6 +27,7 @@ Java 27 is required to build Shogun. Run `./gradlew build` to run the unit tests
 Integration tests are excluded by default. Run `./gradlew test -PintegrationTests` to include them.
 
 To create a macOS application image, run `./gradlew packageApp`. `Shogun.app` will be located at `build/jpackage/`.
+The bundled Java runtime is built with Jigsaw (`jlink`), includes only the required modules, and compresses runtime resources with `zip-6`.
 The packaging task requires the JDK 27 `jpackage` tool. It defaults to an application image; on macOS, use `-PjpackageType=dmg` or `-PjpackageType=pkg` to request an installer package.
 
 On Linux, the same task creates an application image at `build/jpackage/Shogun/`. Use `-PjpackageType=deb` to request a deb package (requires `fakeroot` and `binutils`). Packaging on Windows has not been verified.
