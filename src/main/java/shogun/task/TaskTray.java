@@ -40,8 +40,7 @@ public class TaskTray {
     private final MenuItem shogunVersionMenu = new MenuItem("Shogun " + SDK.SHOGUN_VERSION);
     private final MenuItem flushArchivesMenu = new MenuItem();
     private final MenuItem quitMenu = new MenuItem(getMessage(Messages.quit));
-    private final Map<Long, MenuItem> backgroundTaskMenuItems = new HashMap<>();
-    private final Set<MenuItem> progressMenuItems = new HashSet<>();
+    private final ProgressTooltip progressTooltip = new ProgressTooltip();
 
     private final Frame thisFrameMakesDialogsAlwaysOnTop = new Frame();
     private final List<Image> animatedDuke;
@@ -123,31 +122,28 @@ public class TaskTray {
     private void backgroundTaskChanged(BackgroundTaskTracker.Event event) {
         invokeLater(() -> {
             if (event.started()) {
-                MenuItem item = new MenuItem(event.task().label());
-                item.setEnabled(false);
-                backgroundTaskMenuItems.put(event.task().id(), item);
-                insertBeforeQuit(item);
+                progressTooltip.update(event.task().id(), event.task().label());
             } else {
-                MenuItem item = backgroundTaskMenuItems.remove(event.task().id());
-                if (item != null) {
-                    popup.remove(item);
-                }
+                progressTooltip.remove(event.task().id());
             }
+            updateToolTip();
         });
     }
 
-    private void insertBeforeQuit(MenuItem item) {
-        popup.insert(item, Math.max(0, popup.getItemCount() - 1));
+    void updateProgressTooltip(Object id, String label) {
+        progressTooltip.update(id, label);
+        updateToolTip();
     }
 
-    private void addProgressMenuItem(MenuItem item) {
-        progressMenuItems.add(item);
-        insertBeforeQuit(item);
+    void removeProgressTooltip(Object id) {
+        progressTooltip.remove(id);
+        updateToolTip();
     }
 
-    private void removeProgressMenuItem(MenuItem item) {
-        progressMenuItems.remove(item);
-        popup.remove(item);
+    private void updateToolTip() {
+        if (icon != null) {
+            icon.setToolTip(progressTooltip.getToolTip());
+        }
     }
 
     private void refreshMenuClicked() {
@@ -267,8 +263,7 @@ public class TaskTray {
         EventQueue.invokeLater(() -> {
             logger.debug("Preparing task tray.");
             tray = SystemTray.getSystemTray();
-            icon = new TrayIcon(animatedDuke.get(0), "Shogun", popup);
-            icon.setImageAutoSize(true);
+            createTrayIcon();
             try {
                 tray.add(icon);
                 logger.info("Task tray icon registered.");
@@ -279,6 +274,12 @@ public class TaskTray {
         });
         duke.start();
         execute(this::initializeMenuItems);
+    }
+
+    TrayIcon createTrayIcon() {
+        icon = new TrayIcon(animatedDuke.get(0), progressTooltip.getToolTip(), popup);
+        icon.setImageAutoSize(true);
+        return icon;
     }
 
     private void quit() {
@@ -384,7 +385,7 @@ public class TaskTray {
         }
     }
 
-    private void initializeVersionMenu() {
+    void initializeVersionMenu() {
         MenuItem oldVersionMenu = versionMenu;
         MenuItem newVersionMenu;
         if (sdk.isInstalled()) {
@@ -417,8 +418,7 @@ public class TaskTray {
             if (sdk.isInstalled()) {
                 setFlushArchivesMenuLabel();
             }
-            int transientItemCount = backgroundTaskMenuItems.size() + progressMenuItems.size();
-            popup.insert(newVersionMenu, Math.max(0, popup.getItemCount() - transientItemCount - 2));
+            popup.insert(newVersionMenu, Math.max(0, popup.getItemCount() - 2));
         });
     }
 
@@ -565,7 +565,7 @@ public class TaskTray {
             refreshGeneration++;
         }
 
-        void install(Version version, Consumer<String> progressConsumer, Runnable onFinished) {
+        boolean install(Version version, Object progressId, Consumer<String> progressConsumer) {
             boolean isNotRegisteredJDK = version instanceof NotRegisteredVersion;
             String dialogTitle = isNotRegisteredJDK ? getMessage(Messages.confirmRegisterTitle, version.getCandidate(), version.getIdentifier()) :
                     getMessage(Messages.confirmInstallTitle, version.getCandidate(), version.toString());
@@ -573,15 +573,19 @@ public class TaskTray {
                     getMessage(Messages.confirmInstallMessage, version.getCandidate(), version.toString());
             int response = skipConfirmation ? JOptionPane.OK_OPTION :
                     showConfirmationDialog(thisFrameMakesDialogsAlwaysOnTop, dialogIcon, dialogTitle, dialogMessage);
-            if (response == JOptionPane.OK_OPTION) {
-                execute(() -> {
+            if (response != JOptionPane.OK_OPTION) {
+                return false;
+            }
+            execute(() -> {
+                invokeLater(() -> updateProgressTooltip(progressId,
+                        withCandidate(version, toInstallingLabel(version, "Waiting for start..."))));
+                try {
                     logger.debug("Install: {}", version);
                     invalidatePendingRefresh();
                     var wasInstalled = isInstalled();
                     synchronized (commandLock) {
                         sdk.install(version, progressConsumer);
                     }
-                    onFinished.run();
                     refreshMenus();
                     if (!wasInstalled) {
                         // this candidate wasn't installed. move to installed candidates list
@@ -589,8 +593,11 @@ public class TaskTray {
                         invokeLater(() -> availableCandidatesMenu.remove(candidateRootMenu));
                         addToInstalledCandidatesMenu(candidateRootMenu);
                     }
-                });
-            }
+                } finally {
+                    invokeLater(() -> removeProgressTooltip(progressId));
+                }
+            });
+            return true;
         }
 
         void uninstall(Version version, MenuItem uninstallItem) {
@@ -628,22 +635,19 @@ public class TaskTray {
         }
 
         void addToInstalledCandidatesMenu(Menu menu) {
-            boolean added = false;
-            // number of installed candidates + Other candidates + SDKMAN version + Shogun version + Quit
-            int menuCount = 4;
-            for (int i = 0; i < popup.getItemCount() - menuCount; i++) {
-                MenuItem item = popup.getItem(i);
-                if (0 < item.getLabel().compareTo(candidate)) {
-                    int index = i;
-                    invokeLater(() -> popup.insert(menu, index));
-                    added = true;
-                    break;
+            invokeLater(() -> {
+                // number of installed candidates + Other candidates + SDKMAN version + Shogun version + Quit
+                int fixedMenuCount = 4;
+                int installedCandidatesEnd = popup.getItemCount() - fixedMenuCount;
+                for (int i = 0; i < installedCandidatesEnd; i++) {
+                    MenuItem item = popup.getItem(i);
+                    if (0 < item.getLabel().compareTo(candidate)) {
+                        popup.insert(menu, i);
+                        return;
+                    }
                 }
-            }
-            if (!added) {
-                // last item in installed candidates items
-                invokeLater(() -> popup.insert(menu, popup.getItemCount() - menuCount));
-            }
+                popup.insert(menu, Math.max(0, installedCandidatesEnd));
+            });
         }
 
         void addToAvailableCandidatesMenu(Menu menu) {
@@ -704,22 +708,20 @@ public class TaskTray {
             if (!version.isInstalled() && !version.isLocallyInstalled()) {
                 MenuItem menuItem = new MenuItem(getMessage(version.isDetected() ? Messages.register : Messages.install));
                 menuItem.addActionListener(e -> {
-                    menuItem.setEnabled(false);
-                    MenuItem installingLabel = new MenuItem();
-                    installingLabel.setEnabled(false);
-                    addProgressMenuItem(installingLabel);
-
+                    Object progressId = new Object();
                     String waitingForStartLabel = toInstallingLabel(version, "Waiting for start...");
-                    menu.setLabel(withUsePrefix(version, waitingForStartLabel));
-                    installingLabel.setLabel(withCandidate(version, waitingForStartLabel));
-                    install(version, progress -> {
+                    boolean accepted = install(version, progressId, progress -> {
                         logger.info("Installing {}... Progress: {}", version, progress);
                         invokeLater(() -> {
                             String progressLabel = toInstallingLabel(version, progress);
                             menu.setLabel(withUsePrefix(version, progressLabel));
-                            installingLabel.setLabel(withCandidate(version, progressLabel));
+                            updateProgressTooltip(progressId, withCandidate(version, progressLabel));
                         });
-                    }, () -> invokeLater(() -> removeProgressMenuItem(installingLabel)));
+                    });
+                    if (accepted) {
+                        menuItem.setEnabled(false);
+                        menu.setLabel(withUsePrefix(version, waitingForStartLabel));
+                    }
                 });
                 menu.add(menuItem);
             }

@@ -38,7 +38,7 @@ class TaskTrayTest {
     }
 
     @Test
-    void showTray() throws InterruptedException, IOException {
+    void showTray() throws Exception {
         assumeFalse(GraphicsEnvironment.isHeadless());
         SDK sdk = new SDK();
         sdk.list("java");
@@ -59,7 +59,6 @@ class TaskTrayTest {
         int menuCount = 4;
 
         assertEquals(installedCandidates.size() + menuCount, rootMenu.getItemCount(), "showing all installed candidates");
-        verifyBackgroundTaskMenu(rootMenu);
         List<String> strings = sdk.listCandidates();
         int numberOfAvailableCandidates = strings.size() - installedCandidates.size();
         assertEquals(numberOfAvailableCandidates, availableCandidates.getItemCount(), "showing all available candidates");
@@ -193,14 +192,37 @@ class TaskTrayTest {
 
     }
 
+    @Test
+    void runningTasksAndInstallProgressUseToolTip() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless());
+        taskTray = new TaskTray();
+        waitForEventQueue();
+        taskTray.initializeVersionMenu();
+        waitForEventQueue();
+
+        Object existingProgressId = new Object();
+        EventQueue.invokeAndWait(() -> taskTray.updateProgressTooltip(existingProgressId, "Preparing tray"));
+        TrayIcon[] icon = {null};
+        EventQueue.invokeAndWait(() -> icon[0] = taskTray.createTrayIcon());
+        assertEquals("Shogun\nPreparing tray", icon[0].getToolTip());
+        EventQueue.invokeAndWait(() -> taskTray.removeProgressTooltip(existingProgressId));
+        assertEquals("Shogun", icon[0].getToolTip());
+        verifyBackgroundTaskToolTip($(taskTray.popup), icon[0]);
+    }
+
     private void waitForTaskToFinish() throws InterruptedException {
         assertTrue(taskTray.waitForActionToFinish(5, TimeUnit.MINUTES), "Timed out while waiting for TaskTray work");
     }
 
-    private void verifyBackgroundTaskMenu(Element rootMenu) throws InterruptedException {
+    private void verifyBackgroundTaskToolTip(Element rootMenu, TrayIcon icon) throws Exception {
         String label = "Background task test";
+        String progressLabel = "java > test (installing, 1%)";
+        Object progressId = new Object();
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
+        Menu[] orderingCandidateMenu = {null};
+        String[] tooltipAfterTask = {null};
+        EventQueue.invokeAndWait(() -> taskTray.updateProgressTooltip(progressId, progressLabel));
         taskTray.executeInBackground(label, () -> {
             started.countDown();
             try {
@@ -215,20 +237,50 @@ class TaskTrayTest {
 
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS));
-            CountDownLatch menuUpdated = new CountDownLatch(1);
-            EventQueue.invokeLater(menuUpdated::countDown);
-            assertTrue(menuUpdated.await(5, TimeUnit.SECONDS));
+            waitForEventQueue();
+            assertEquals("Shogun\n" + progressLabel + "\n" + label, icon.getToolTip());
+            assertTransientMenuItemsAbsent(rootMenu, progressLabel, label);
 
+            taskTray.initializeVersionMenu();
+            waitForEventQueue();
+            assertTransientMenuItemsAbsent(rootMenu, progressLabel, label);
+            assertEquals("Shogun\n" + progressLabel + "\n" + label, icon.getToolTip());
+
+            orderingCandidateMenu[0] = taskTray.new Candidate("~~~shogun-ordering-test", true).candidateMenu;
+            waitForEventQueue();
             List<String> labels = rootMenu.labels();
-            int taskIndex = labels.indexOf(label);
-            assertEquals(labels.indexOf("Shogun " + SDK.SHOGUN_VERSION) + 1, taskIndex);
-            assertEquals(labels.indexOf(taskTray.getMessage(Messages.quit)) - 1, taskIndex);
+            assertTrue(labels.indexOf(orderingCandidateMenu[0].getLabel()) < labels.indexOf(taskTray.availableCandidatesMenu.getLabel()));
+            assertEquals(labels.size() - 1, labels.indexOf(taskTray.getMessage(Messages.quit)));
+            assertTransientMenuItemsAbsent(rootMenu, progressLabel, label);
         } finally {
             release.countDown();
+            waitForTaskToFinish();
+            tooltipAfterTask[0] = icon.getToolTip();
+            Menu candidateMenu = orderingCandidateMenu[0];
+            EventQueue.invokeAndWait(() -> {
+                taskTray.removeProgressTooltip(progressId);
+                if (candidateMenu != null) {
+                    taskTray.popup.remove(candidateMenu);
+                }
+            });
         }
 
-        waitForTaskToFinish();
-        assertFalse(rootMenu.labels().contains(label));
+        assertEquals("Shogun\n" + progressLabel, tooltipAfterTask[0]);
+        assertEquals("Shogun", icon.getToolTip());
+        assertTransientMenuItemsAbsent(rootMenu, progressLabel, label);
+    }
+
+    private void waitForEventQueue() throws InterruptedException {
+        CountDownLatch menuUpdated = new CountDownLatch(1);
+        EventQueue.invokeLater(menuUpdated::countDown);
+        assertTrue(menuUpdated.await(5, TimeUnit.SECONDS));
+    }
+
+    private void assertTransientMenuItemsAbsent(Element rootMenu, String progressLabel, String taskLabel) {
+        List<String> labels = rootMenu.labels();
+        assertFalse(labels.contains(progressLabel));
+        assertFalse(labels.contains(taskLabel));
+        assertEquals(labels.size() - 1, labels.indexOf(taskTray.getMessage(Messages.quit)));
     }
 
     @AfterEach
