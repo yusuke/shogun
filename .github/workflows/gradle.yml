@@ -8,11 +8,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - name: Set up JDK 27
+      - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '27'
+          java-version: '25'
           cache: gradle
       - name: Build with Gradle
         run: ./gradlew build

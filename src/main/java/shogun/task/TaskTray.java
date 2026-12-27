@@ -271,7 +271,9 @@ public class TaskTray {
             icon.setImageAutoSize(true);
             try {
                 tray.add(icon);
+                logger.info("Task tray icon registered.");
             } catch (AWTException e) {
+                logger.error("Could not register the task tray icon.", e);
                 quit();
             }
         });
@@ -281,6 +283,7 @@ public class TaskTray {
 
     private void quit() {
         invokeLater(() -> tray.remove(icon));
+        MacOSNativeImageEventLoop.stop();
         System.exit(0);
     }
 

@@ -30,7 +30,7 @@ dependencies {
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    options.release.set(27)
+    options.release.set(25)
     options.encoding = "UTF-8"
 }
 
@@ -66,6 +66,156 @@ tasks.named<Jar>("jar") {
         "module-info.class",
         "META-INF/versions/**/module-info.class"
     )
+}
+
+val graalvmHome = providers.gradleProperty("graalvmHome")
+    .orElse(providers.environmentVariable("GRAALVM_HOME"))
+
+tasks.register<Exec>("nativeImage") {
+    group = "distribution"
+    description = "Builds a native executable with GraalVM Native Image."
+    dependsOn(tasks.named("jar"))
+
+    doFirst {
+        val configuredHome = graalvmHome.orNull
+        val home = configuredHome?.let(::file) ?: file(System.getProperty("java.home"))
+        val osName = System.getProperty("os.name").lowercase()
+        val executableName = if (osName.contains("windows")) "native-image.exe" else "native-image"
+        val nativeImage = home.resolve("bin/$executableName")
+        if (!nativeImage.isFile) {
+            throw GradleException(
+                "GraalVM Native Image was not found at ${nativeImage.absolutePath}. " +
+                    "Set GRAALVM_HOME or pass -PgraalvmHome=<GraalVM JDK home>."
+            )
+        }
+
+        val outputDirectory = layout.buildDirectory.dir("native-image").get().asFile
+        outputDirectory.mkdirs()
+        workingDir(outputDirectory)
+        val applicationJar = tasks.named<Jar>("jar").get().archiveFile.get().asFile
+        val arguments = mutableListOf(nativeImage.absolutePath)
+        if (osName.contains("mac")) {
+            arguments += "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED"
+        }
+        arguments += listOf(
+            "-cp", applicationJar.absolutePath,
+            "shogun.Shogun",
+            "Shogun"
+        )
+        commandLine(arguments)
+    }
+}
+
+val nativeAppMacOS = System.getProperty("os.name").lowercase().contains("mac")
+
+tasks.register("nativeApp") {
+    group = "distribution"
+    description = "Builds a macOS application bundle with GraalVM Native Image."
+    if (nativeAppMacOS) {
+        dependsOn(tasks.named("nativeImage"))
+    }
+
+    doLast {
+        val osName = System.getProperty("os.name").lowercase()
+        if (!osName.contains("mac")) {
+            throw GradleException("nativeApp is supported only on macOS.")
+        }
+
+        val nativeImageDirectory = layout.buildDirectory.dir("native-image").get().asFile
+        val nativeExecutable = nativeImageDirectory.resolve("Shogun")
+        if (!nativeExecutable.isFile) {
+            throw GradleException("Native Image executable was not found at ${nativeExecutable.absolutePath}.")
+        }
+        val sharedLibraries = nativeImageDirectory.listFiles()
+            ?.filter { it.isFile && it.extension == "dylib" }
+            .orEmpty()
+        if (sharedLibraries.isEmpty()) {
+            throw GradleException("No Native Image macOS shared libraries were found in ${nativeImageDirectory.absolutePath}.")
+        }
+
+        val buildDirectory = layout.buildDirectory.get().asFile
+        val stagingDirectory = Files.createTempDirectory(buildDirectory.toPath(), "native-app-staging-").toFile()
+        try {
+            val stagedApp = stagingDirectory.resolve("Shogun.app")
+            val contentsDirectory = stagedApp.resolve("Contents")
+            val executableDirectory = contentsDirectory.resolve("MacOS")
+            val resourcesDirectory = contentsDirectory.resolve("Resources")
+            executableDirectory.mkdirs()
+            resourcesDirectory.mkdirs()
+
+            val stagedExecutable = executableDirectory.resolve(nativeExecutable.name)
+            Files.copy(nativeExecutable.toPath(), stagedExecutable.toPath(), StandardCopyOption.COPY_ATTRIBUTES)
+            sharedLibraries.forEach { library ->
+                Files.copy(library.toPath(), executableDirectory.resolve(library.name).toPath(), StandardCopyOption.COPY_ATTRIBUTES)
+            }
+            if (!stagedExecutable.setExecutable(true, false)) {
+                throw GradleException("Could not mark ${stagedExecutable.absolutePath} executable.")
+            }
+
+            val infoPlist = file("package/native-image-Info.plist").readText(Charsets.UTF_8)
+                .replace("@APP_VERSION@", project.version.toString())
+            contentsDirectory.resolve("Info.plist").writeText(infoPlist, Charsets.UTF_8)
+            Files.copy(
+                file("package/Shogun.icns").toPath(),
+                resourcesDirectory.resolve("Shogun.icns").toPath(),
+                StandardCopyOption.COPY_ATTRIBUTES
+            )
+
+            val codesign = file("/usr/bin/codesign")
+            if (!codesign.isFile) {
+                throw GradleException("codesign was not found at ${codesign.absolutePath}.")
+            }
+            fun runCodesign(vararg arguments: String) {
+                val process = ProcessBuilder(listOf(codesign.absolutePath) + arguments)
+                    .redirectErrorStream(true)
+                    .start()
+                val output = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val exitCode = process.waitFor()
+                if (exitCode != 0) {
+                    throw GradleException("codesign failed with exit code $exitCode: $output")
+                }
+            }
+            runCodesign("--force", "--deep", "--sign", "-", stagedApp.absolutePath)
+            runCodesign("--verify", "--deep", "--strict", "--verbose=2", stagedApp.absolutePath)
+
+            val destinationDirectory = layout.buildDirectory.dir("native-app").get().asFile
+            destinationDirectory.mkdirs()
+            val destinationApp = destinationDirectory.resolve("Shogun.app")
+            val backupDirectory = Files.createTempDirectory(buildDirectory.toPath(), "native-app-previous-").toFile()
+            Files.delete(backupDirectory.toPath())
+
+            fun moveDirectory(source: java.io.File, destination: java.io.File) {
+                try {
+                    Files.move(source.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(source.toPath(), destination.toPath())
+                }
+            }
+
+            val previousOutputExists = destinationApp.exists()
+            if (previousOutputExists) {
+                moveDirectory(destinationApp, backupDirectory)
+            }
+            try {
+                moveDirectory(stagedApp, destinationApp)
+            } catch (failure: Exception) {
+                if (previousOutputExists) {
+                    try {
+                        moveDirectory(backupDirectory, destinationApp)
+                    } catch (restoreFailure: Exception) {
+                        failure.addSuppressed(restoreFailure)
+                    }
+                }
+                throw failure
+            }
+            if (previousOutputExists) {
+                project.delete(backupDirectory)
+            }
+            logger.lifecycle("Created native macOS app at ${destinationApp.absolutePath}")
+        } finally {
+            project.delete(stagingDirectory)
+        }
+    }
 }
 
 val jpackageType = providers.gradleProperty("jpackageType").orElse("app-image")

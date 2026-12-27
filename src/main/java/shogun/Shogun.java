@@ -1,6 +1,7 @@
 package shogun;
 
 import shogun.sdk.Platform;
+import shogun.task.MacOSNativeImageEventLoop;
 import shogun.task.TaskTray;
 
 import java.io.File;
@@ -19,5 +20,6 @@ public class Shogun {
 
         Platform.isMac(() -> System.setProperty("apple.awt.UIElement", "true"));
         new TaskTray().show();
+        MacOSNativeImageEventLoop.runIfRequired();
     }
 }
