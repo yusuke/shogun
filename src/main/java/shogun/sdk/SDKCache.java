@@ -25,6 +25,7 @@ public final class SDKCache {
     private static final int FORMAT_VERSION = 1;
     private static final int MAX_CACHE_SIZE = 4 * 1024 * 1024;
     private static final int MAX_ITEMS = 10000;
+    private static final long MAX_CACHE_AGE_MILLIS = 24 * 60 * 60 * 1000L;
 
     private final Path cacheFile;
 
@@ -219,6 +220,11 @@ public final class SDKCache {
         public boolean hasCachedData() {
             return !sdkVersion.isEmpty() || !candidates.isEmpty()
                     || versions.values().stream().anyMatch(candidateVersions -> !candidateVersions.isEmpty());
+        }
+
+        public boolean isFresh(long now) {
+            return hasCachedData() && 0 <= updatedAt && updatedAt <= now
+                    && now - updatedAt <= MAX_CACHE_AGE_MILLIS;
         }
 
         private static Snapshot empty() {

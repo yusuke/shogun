@@ -8,11 +8,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SDKCacheTest {
+    private static final long CACHE_MAX_AGE_MILLIS = 24 * 60 * 60 * 1000L;
+
     @TempDir
     Path tempDir;
 
@@ -85,6 +88,48 @@ class SDKCacheTest {
         assertFalse(emptyVersionList.hasCachedData());
         assertTrue(cachedStatus.hasCachedData());
         assertTrue(cachedCandidateVersions.hasCachedData());
+    }
+
+    @Test
+    void acceptsCompleteCacheUpTo24HoursAndRejectsOlderOrFutureCache() {
+        long updatedAt = 1_000_000L;
+        SDKCache.Snapshot snapshot = completeSnapshot(updatedAt);
+
+        assertAll(
+                () -> assertTrue(snapshot.isFresh(updatedAt)),
+                () -> assertTrue(snapshot.isFresh(updatedAt + CACHE_MAX_AGE_MILLIS)),
+                () -> assertFalse(snapshot.isFresh(updatedAt + CACHE_MAX_AGE_MILLIS + 1)),
+                () -> assertFalse(snapshot.isFresh(updatedAt - 1)),
+                () -> assertFalse(completeSnapshot(Long.MIN_VALUE).isFresh(Long.MAX_VALUE))
+        );
+    }
+
+    @Test
+    void acceptsRecentlyUpdatedPartialCache() {
+        long updatedAt = 1_000_000L;
+        SDKCache.Snapshot missingStatus = new SDKCache.Snapshot(List.of("java"),
+                java.util.Map.of("java", List.of()), "", false, false, updatedAt);
+        SDKCache.Snapshot missingCandidateVersions = new SDKCache.Snapshot(List.of("java"),
+                java.util.Map.of(), "SDKMAN 5.23.0", false, false, updatedAt);
+        SDKCache.Snapshot missingOneCandidatesVersions = new SDKCache.Snapshot(List.of("java", "maven"),
+                java.util.Map.of("java", List.of()), "SDKMAN 5.23.0", false, false, updatedAt);
+        SDKCache.Snapshot missingCandidates = new SDKCache.Snapshot(List.of(), java.util.Map.of(),
+                "SDKMAN 5.23.0", false, false, updatedAt);
+        SDKCache.Snapshot empty = new SDKCache.Snapshot(List.of(), java.util.Map.of(), "", false, false, updatedAt);
+
+        assertAll(
+                () -> assertTrue(missingStatus.isFresh(updatedAt)),
+                () -> assertTrue(missingCandidateVersions.isFresh(updatedAt)),
+                () -> assertTrue(missingOneCandidatesVersions.isFresh(updatedAt)),
+                () -> assertTrue(missingCandidates.isFresh(updatedAt)),
+                () -> assertFalse(empty.isFresh(updatedAt))
+        );
+    }
+
+    private static SDKCache.Snapshot completeSnapshot(long updatedAt) {
+        return new SDKCache.Snapshot(List.of("java", "maven"),
+                java.util.Map.of("java", List.of(), "maven", List.of()),
+                "SDKMAN 5.23.0", false, false, updatedAt);
     }
 
     private static void restoreProperty(String key, String value) {

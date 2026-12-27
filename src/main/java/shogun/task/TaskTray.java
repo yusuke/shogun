@@ -273,7 +273,7 @@ public class TaskTray {
             }
         });
         duke.start();
-        execute(this::initializeMenuItems);
+        execute(() -> initializeMenuItems(false));
     }
 
     TrayIcon createTrayIcon() {
@@ -290,7 +290,11 @@ public class TaskTray {
 
     private final Map<String, Candidate> candidateMap = new ConcurrentHashMap<>();
 
-    private synchronized void initializeMenuItems() {
+    private void initializeMenuItems() {
+        initializeMenuItems(true);
+    }
+
+    private synchronized void initializeMenuItems(boolean forceRefresh) {
         logger.debug("Initializing menu items.");
         boolean sdkInstalled = sdk.isInstalled();
         if (!sdkInstalled) {
@@ -313,6 +317,7 @@ public class TaskTray {
         sdkUpdateAvailable = snapshot.updateAvailable();
 
         Set<String> installedCandidates = new TreeSet<>(sdk.getInstalledCandidates());
+        boolean refreshFromSDK = forceRefresh || !snapshot.isFresh(System.currentTimeMillis());
         Set<String> candidates = new TreeSet<>(installedCandidates);
         candidates.addAll(snapshot.candidates());
         candidates.addAll(candidateMap.keySet());
@@ -322,19 +327,20 @@ public class TaskTray {
             boolean installed = installedCandidates.contains(candidate);
             Candidate candidateMenu = candidateMap.computeIfAbsent(candidate, name -> new Candidate(name, installed));
             List<Version> cachedVersions = snapshot.versions().get(candidate);
-            if (cachedVersions != null) {
-                candidateMenu.showCachedVersions(cachedVersions);
-            }
+            candidateMenu.showCachedVersions(cachedVersions == null ? List.of() : cachedVersions,
+                    !refreshFromSDK || cachedVersions == null);
         }
 
         long statusGeneration;
         synchronized (sdkStatusLock) {
             statusGeneration = ++sdkStatusRefreshGeneration;
         }
-        executeInBackground(getMessage(Messages.refreshSDKStatus), () -> refreshSDKStatus(statusGeneration), animateRefresh);
-        executeInBackground(getMessage(Messages.refreshCandidates), this::refreshCandidateNames, animateRefresh);
-        candidates.forEach(candidate -> executeInBackground(getMessage(Messages.refreshVersions, candidate),
-                () -> candidateMap.get(candidate).refreshMenus(), animateRefresh));
+        if (refreshFromSDK) {
+            executeInBackground(getMessage(Messages.refreshSDKStatus), () -> refreshSDKStatus(statusGeneration), animateRefresh);
+            executeInBackground(getMessage(Messages.refreshCandidates), this::refreshCandidateNames, animateRefresh);
+            candidates.forEach(candidate -> executeInBackground(getMessage(Messages.refreshVersions, candidate),
+                    () -> candidateMap.get(candidate).refreshMenus(), animateRefresh));
+        }
     }
 
     private void invalidateSDKStatusRefresh() {
@@ -466,8 +472,8 @@ public class TaskTray {
             }
         }
 
-        synchronized void showCachedVersions(List<Version> cachedVersions) {
-            setVersions(cachedVersions, false);
+        synchronized void showCachedVersions(List<Version> cachedVersions, boolean scanLocalJDKs) {
+            setVersions(cachedVersions, scanLocalJDKs);
         }
 
         private List<Version> mergeVersions(List<Version> existing, List<Version> refreshed) {
