@@ -123,7 +123,7 @@ public class SDK {
     }
 
     public List<Version> list(String candidate) {
-        return parseVersions(candidate, runSDK("list " + candidate));
+        return parseVersions(candidate, SDKLauncher.exec(sdkListCommand("list " + candidate)).trim());
     }
 
     private boolean wasUpdateAvailableLastTime = false;
@@ -202,7 +202,7 @@ public class SDK {
     }
 
     public List<String> listCandidates() {
-        return parseList(Arrays.asList(runSDK("list").split("\n")));
+        return parseList(Arrays.asList(SDKLauncher.exec(sdkListCommand("list")).trim().split("\n")));
     }
 
     static List<String> parseList(List<String> list) {
@@ -341,8 +341,20 @@ public class SDK {
     }
 
     private static String sdkCommand(String command) {
-        return String.format("export SDKMAN_DIR=%s;source \"$SDKMAN_DIR/bin/sdkman-init.sh\";sdk %s",
-                shellQuote(getSDK_MAN_DIR()), command);
+        return String.format("%s;sdk %s", sdkCommandPrefix(), command);
+    }
+
+    private static String sdkListCommand(String command) {
+        return String.format("%s;%s;sdk %s", sdkCommandPrefix(), sdkListCurlFunction(), command);
+    }
+
+    private static String sdkCommandPrefix() {
+        return String.format("export SDKMAN_DIR=%s;[ \"${BASH_VERSINFO[0]:-4}\" -lt 4 ] && unset BASH_VERSION;source \"$SDKMAN_DIR/bin/sdkman-init.sh\"",
+                shellQuote(getSDK_MAN_DIR()));
+    }
+
+    static String sdkListCurlFunction() {
+        return "curl() { command curl --connect-timeout 1 --max-time 1.25 --retry 1 --retry-delay 0 \"$@\"; }";
     }
 
     private static String shellQuote(String string) {

@@ -1,6 +1,11 @@
 package shogun.sdk;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -75,6 +80,21 @@ class SDKLauncherTest {
         assertEquals("hoge", SDKLauncher.trimANSIEscapeCodes("\u001b[38;5;37mhoge\u001B[0m"));
         assertEquals("[1;33mSDKMAN 5.7.3+337[0m", SDKLauncher.trimANSIEscapeCodes("[1;33mSDKMAN 5.7.3+337[0m"));
 
+    }
+
+    @Test
+    void sdkListCurlFunctionAddsTimeoutOptionsBeforeOriginalArguments(@TempDir Path tempDir) throws IOException {
+        Path curl = tempDir.resolve("curl");
+        Files.writeString(curl, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
+        if (!curl.toFile().setExecutable(true)) {
+            throw new IOException("Could not make test curl executable");
+        }
+
+        String path = tempDir.toString().replace("'", "'\\''");
+        String arguments = SDKLauncher.exec("PATH='" + path + "':$PATH;"
+                + SDK.sdkListCurlFunction() + ";curl --silent --location https://example.invalid").trim();
+
+        assertEquals("--connect-timeout\n1\n--max-time\n1.25\n--retry\n1\n--retry-delay\n0\n--silent\n--location\nhttps://example.invalid", arguments);
     }
 
 

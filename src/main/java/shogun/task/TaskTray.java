@@ -1,6 +1,5 @@
 package shogun.task;
 
-import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import shogun.logging.LoggerFactory;
 import shogun.sdk.*;
@@ -16,7 +15,6 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 import static javax.swing.JOptionPane.QUESTION_MESSAGE;
 
@@ -84,12 +82,12 @@ public class TaskTray {
     }
 
     private void execute(Runnable runnable) {
-        if (Thread.currentThread().getName().startsWith(EXECUTE_THREAD_NAME)) {
+        if (taskQueue.isWorkerThread()) {
             // already in execute thread
             runnable.run();
         } else {
             duke.startRoll();
-            executorService.execute(() -> {
+            taskQueue.execute(() -> {
                 try {
                     runnable.run();
                     duke.stopRoll();
@@ -99,6 +97,18 @@ public class TaskTray {
                     }
             );
         }
+    }
+
+    private void executeInBackground(Runnable runnable) {
+        duke.startRoll();
+        taskQueue.executeInBackground(() -> {
+            try {
+                runnable.run();
+                duke.stopRoll();
+            } catch (Exception e) {
+                logger.error("Exception in execute", e);
+            }
+        });
     }
 
     private void refreshMenuClicked() {
@@ -195,20 +205,7 @@ public class TaskTray {
 
     private final ImageIcon dialogIcon = new ImageIcon(Toolkit.getDefaultToolkit().createImage(ClassLoader.getSystemResource("images/duke-128x128.png")));
 
-    private final String EXECUTE_THREAD_NAME = "Shogun Execute Thread";
-    private final ExecutorService executorService = Executors.newFixedThreadPool(1,
-            new ThreadFactory() {
-                int count = 0;
-
-                @Override
-                public Thread newThread(@NotNull Runnable r) {
-                    Thread thread = new Thread(r);
-                    thread.setName(String.format(EXECUTE_THREAD_NAME + "[%d]", count++));
-                    thread.setDaemon(true);
-                    return thread;
-                }
-            }
-    );
+    private final TaskQueue taskQueue = new TaskQueue();
 
 
     public void show() {
@@ -259,7 +256,7 @@ public class TaskTray {
                         candidateMap.computeIfAbsent(e, e2 -> new Candidate(e, false));
                     });
         }
-        installedCandidates.forEach(e -> candidateMap.get(e).refreshMenus());
+        installedCandidates.forEach(e -> executeInBackground(() -> candidateMap.get(e).refreshMenus()));
     }
 
     private void initializeVersionMenu() {
@@ -416,15 +413,25 @@ public class TaskTray {
             }
         }
 
-        void uninstall(Version version) {
+        void uninstall(Version version, MenuItem uninstallItem) {
             int response = skipConfirmation ? JOptionPane.OK_OPTION :
                     JOptionPane.showConfirmDialog(thisFrameMakesDialogsAlwaysOnTop,
                             getMessage(Messages.confirmUninstallMessage, version.getCandidate(), version.toString()),
                             getMessage(Messages.confirmUninstallTitle, version.getCandidate(), version.toString()), JOptionPane.OK_CANCEL_OPTION,
                             QUESTION_MESSAGE, dialogIcon);
             if (response == JOptionPane.OK_OPTION) {
+                invokeLater(() -> uninstallItem.setEnabled(false));
                 execute(() -> {
                     logger.debug("Uninstall: {}", version);
+                    if (!version.isInstalled() && !version.isLocallyInstalled()) {
+                        refreshMenus();
+                        if (!isInstalled()) {
+                            Menu candidateRootMenu = candidateMenu;
+                            invokeLater(() -> popup.remove(candidateRootMenu));
+                            addToAvailableCandidatesMenu(candidateRootMenu);
+                        }
+                        return;
+                    }
                     var wasInstalled = isInstalled();
                     sdk.uninstall(version);
                     refreshMenus();
@@ -508,7 +515,7 @@ public class TaskTray {
 
             if (version.isInstalled() || version.isLocallyInstalled()) {
                 MenuItem uninstallItem = new MenuItem(getMessage(version.isLocallyInstalled() ? Messages.unregister : Messages.uninstall));
-                uninstallItem.addActionListener(e -> uninstall(version));
+                uninstallItem.addActionListener(e -> uninstall(version, uninstallItem));
                 menu.add(uninstallItem);
             }
 
