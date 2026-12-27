@@ -13,7 +13,6 @@ import java.text.MessageFormat;
 import java.util.List;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static javax.swing.JOptionPane.QUESTION_MESSAGE;
@@ -68,16 +67,13 @@ public class TaskTray {
             // already in event queue
             runnable.run();
         } else {
-            duke.startRoll();
-            EventQueue.invokeLater(() -> {
+            EventQueue.invokeLater(taskActivity.track(() -> {
                 try {
                     runnable.run();
-                    duke.stopRoll();
                 } catch (Exception e) {
                     logger.error("Exception in execute", e);
                 }
-                    }
-            );
+            }));
         }
     }
 
@@ -86,29 +82,24 @@ public class TaskTray {
             // already in execute thread
             runnable.run();
         } else {
-            duke.startRoll();
-            taskQueue.execute(() -> {
+            taskQueue.execute(taskActivity.track(() -> {
                 try {
                     runnable.run();
-                    duke.stopRoll();
                 } catch (Exception e) {
                     logger.error("Exception in execute", e);
                 }
-                    }
-            );
+            }));
         }
     }
 
     private void executeInBackground(Runnable runnable) {
-        duke.startRoll();
-        taskQueue.executeInBackground(() -> {
+        taskQueue.executeInBackground(taskActivity.track(() -> {
             try {
                 runnable.run();
-                duke.stopRoll();
             } catch (Exception e) {
                 logger.error("Exception in execute", e);
             }
-        });
+        }));
     }
 
     private void refreshMenuClicked() {
@@ -140,65 +131,49 @@ public class TaskTray {
         });
     }
 
-    private CountDownLatch dukeLatch = new CountDownLatch(0);
+    private final TaskActivity taskActivity = new TaskActivity();
 
     void waitForActionToFinish() throws InterruptedException {
         waitForActionToFinish(60, TimeUnit.SECONDS);
     }
 
     boolean waitForActionToFinish(long timeout, TimeUnit unit) throws InterruptedException {
-        return dukeLatch.await(timeout, unit);
+        return taskActivity.awaitIdle(timeout, unit);
     }
 
     class DukeThread extends Thread {
-        final AtomicInteger integer = new AtomicInteger();
-
-
         DukeThread() {
             setName("Duke roller");
             setDaemon(true);
         }
 
-        private synchronized void startRoll() {
-            if (integer.getAndIncrement() == 0) {
-                dukeLatch = new CountDownLatch(1);
-                synchronized (this) {
-                    this.notify();
-                }
-            }
-        }
-
-        private synchronized void stopRoll() {
-            if (integer.decrementAndGet() == 0) {
-                synchronized (this) {
-                    this.notify();
-                }
-                dukeLatch.countDown();
-            }
-        }
-
         public void run() {
-            //noinspection InfiniteLoopStatement
             while (true) {
-                while (0 < integer.get()) {
+                try {
+                    taskActivity.awaitActive();
+                } catch (InterruptedException ignored) {
+                }
+                while (taskActivity.isActive()) {
                     for (Image animation : animatedDuke) {
-                        EventQueue.invokeLater(() -> icon.setImage(animation));
+                        EventQueue.invokeLater(() -> taskActivity.runIfActive(() -> {
+                            if (icon != null) {
+                                icon.setImage(animation);
+                            }
+                        }));
                         try {
                             Thread.sleep(100);
                         } catch (InterruptedException ignore) {
                         }
-                        if (0 == integer.get()) {
+                        if (!taskActivity.isActive()) {
                             break;
                         }
                     }
                 }
-                EventQueue.invokeLater(() -> icon.setImage(animatedDuke.get(0)));
-                try {
-                    synchronized (this) {
-                        wait();
+                EventQueue.invokeLater(() -> taskActivity.runIfIdle(() -> {
+                    if (icon != null) {
+                        icon.setImage(animatedDuke.get(0));
                     }
-                } catch (InterruptedException ignored) {
-                }
+                }));
             }
         }
     }
