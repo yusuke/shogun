@@ -17,7 +17,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public final class TestEnvironment {
-    private static final Path ROOT = Paths.get("target", "shogun-test-environment").toAbsolutePath().normalize();
+    private static final Path ROOT = Paths.get("build", "shogun-test-environment").toAbsolutePath().normalize();
     private static final Path SDKMAN_DIR = ROOT.resolve("sdkman");
     private static final Path JDK_ROOTS = ROOT.resolve("jdk-roots");
 

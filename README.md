@@ -22,9 +22,11 @@ Currently you can:
   from OS Task tray.
   
 ## How to Build
-Java 27 is required to build Shogun. Run `mvn clean package` to build the executable JAR at `target/shogun-1.0.11.jar`.
+Java 27 is required to build Shogun. Run `./gradlew build` to run the unit tests and build the executable JAR at `build/libs/shogun-1.0.11.jar`.
 
-To create a macOS application image, run `mvn -Ppackage-app package`. `Shogun.app` will be located at `target/jpackage/`.
-The packaging profile requires the JDK 27 `jpackage` tool. It defaults to an application image; on macOS, use `-Djpackage.type=dmg` or `-Djpackage.type=pkg` to request an installer package.
+Integration tests are excluded by default. Run `./gradlew test -PintegrationTests` to include them.
 
-On Linux, the same command creates an application image at `target/jpackage/Shogun/`. Use `-Djpackage.type=deb` to request a deb package (requires `fakeroot` and `binutils`). Packaging on Windows has not been verified.
+To create a macOS application image, run `./gradlew packageApp`. `Shogun.app` will be located at `build/jpackage/`.
+The packaging task requires the JDK 27 `jpackage` tool. It defaults to an application image; on macOS, use `-PjpackageType=dmg` or `-PjpackageType=pkg` to request an installer package.
+
+On Linux, the same task creates an application image at `build/jpackage/Shogun/`. Use `-PjpackageType=deb` to request a deb package (requires `fakeroot` and `binutils`). Packaging on Windows has not been verified.
