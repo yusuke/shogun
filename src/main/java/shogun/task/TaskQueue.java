@@ -1,12 +1,17 @@
 package shogun.task;
 
 import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 class TaskQueue {
     private static final int USER_ACTION_PRIORITY = 0;
     private static final int BACKGROUND_PRIORITY = 1;
+    private static final int BACKGROUND_WORKER_COUNT = 4;
 
     private final PriorityBlockingQueue<QueuedTask> tasks = new PriorityBlockingQueue<>();
+    private final ExecutorService backgroundWorkers = Executors.newFixedThreadPool(BACKGROUND_WORKER_COUNT, new BackgroundThreadFactory());
     private final Thread workerThread;
     private long taskOrder;
 
@@ -35,11 +40,27 @@ class TaskQueue {
     private void runTasks() {
         while (true) {
             try {
-                tasks.take().run();
+                QueuedTask task = tasks.take();
+                if (task.priority == USER_ACTION_PRIORITY) {
+                    task.run();
+                } else {
+                    backgroundWorkers.execute(task::run);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }
+        }
+    }
+
+    private static final class BackgroundThreadFactory implements java.util.concurrent.ThreadFactory {
+        private final AtomicInteger threadNumber = new AtomicInteger(1);
+
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "Shogun Background Thread[" + threadNumber.getAndIncrement() + "]");
+            thread.setDaemon(true);
+            return thread;
         }
     }
 

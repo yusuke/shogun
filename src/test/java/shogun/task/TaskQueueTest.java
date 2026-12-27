@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -13,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TaskQueueTest {
     @Test
-    void prioritizesUserActionsAndKeepsBackgroundTasksInOrder() throws InterruptedException {
+    void prioritizesUserActionsOverBackgroundTasks() throws InterruptedException {
         TaskQueue taskQueue = new TaskQueue();
         CountDownLatch workerStarted = new CountDownLatch(1);
         CountDownLatch releaseWorker = new CountDownLatch(1);
@@ -32,7 +34,30 @@ class TaskQueueTest {
 
         releaseWorker.countDown();
         assertTrue(queuedTasksFinished.await(5, TimeUnit.SECONDS));
-        assertEquals(List.of("user action", "background first", "background second"), executionOrder);
+        assertEquals("user action", executionOrder.get(0));
+        assertEquals(Set.of("user action", "background first", "background second"), new HashSet<>(executionOrder));
+    }
+
+    @Test
+    void runsBackgroundTasksInParallel() throws InterruptedException {
+        TaskQueue taskQueue = new TaskQueue();
+        CountDownLatch tasksStarted = new CountDownLatch(2);
+        CountDownLatch releaseTasks = new CountDownLatch(1);
+
+        taskQueue.executeInBackground(() -> {
+            tasksStarted.countDown();
+            await(releaseTasks);
+        });
+        taskQueue.executeInBackground(() -> {
+            tasksStarted.countDown();
+            await(releaseTasks);
+        });
+
+        try {
+            assertTrue(tasksStarted.await(5, TimeUnit.SECONDS));
+        } finally {
+            releaseTasks.countDown();
+        }
     }
 
     private static void record(String task, List<String> executionOrder, CountDownLatch finished) {

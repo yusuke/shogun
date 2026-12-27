@@ -57,6 +57,14 @@ public class SDK {
         return parseSDKVersion(runSDK("version"));
     }
 
+    public String refreshVersion() {
+        SDKLauncher.ExecutionResult result = SDKLauncher.execWithResult(sdkCommand("version"));
+        if (result.exitCode() != 0) {
+            throw new IllegalStateException("Failed to refresh SDKMAN! version");
+        }
+        return parseSDKVersion(result.output());
+    }
+
     @NotNull
     private File getArchiveDir() {
         return Paths.get(SDK.getSDK_MAN_DIR(), "archives").toFile();
@@ -124,6 +132,25 @@ public class SDK {
 
     public List<Version> list(String candidate) {
         return parseVersions(candidate, SDKLauncher.exec(sdkListCommand("list " + candidate)).trim());
+    }
+
+    public List<Version> refreshList(String candidate) {
+        RefreshResult<Version> result = refreshVersions(candidate);
+        if (!result.successful()) {
+            throw new IllegalStateException("Failed to refresh SDKMAN! versions for " + candidate);
+        }
+        return result.items();
+    }
+
+    public RefreshResult<Version> refreshVersions(String candidate) {
+        SDKLauncher.ExecutionResult result = SDKLauncher.execWithResult(sdkListCommand("list " + candidate));
+        checkStatus(result.output());
+        List<Version> versions = result.exitCode() == 0 ? parseVersions(candidate, result.output().trim()) : List.of();
+        boolean successful = result.exitCode() == 0 && !isOffline() && !versions.isEmpty();
+        if (result.exitCode() == 0 && versions.isEmpty()) {
+            logger.warn("SDKMAN! returned no versions for {}", candidate);
+        }
+        return new RefreshResult<>(versions, successful, isOffline());
     }
 
     private boolean wasUpdateAvailableLastTime = false;
@@ -203,6 +230,29 @@ public class SDK {
 
     public List<String> listCandidates() {
         return parseList(Arrays.asList(SDKLauncher.exec(sdkListCommand("list")).trim().split("\n")));
+    }
+
+    public List<String> refreshListCandidates() {
+        RefreshResult<String> result = refreshCandidates();
+        if (!result.successful()) {
+            throw new IllegalStateException("Failed to refresh SDKMAN! candidates");
+        }
+        return result.items();
+    }
+
+    public RefreshResult<String> refreshCandidates() {
+        SDKLauncher.ExecutionResult result = SDKLauncher.execWithResult(sdkListCommand("list"));
+        checkStatus(result.output());
+        List<String> candidates = result.exitCode() == 0
+                ? parseList(Arrays.asList(result.output().trim().split("\n"))) : List.of();
+        boolean successful = result.exitCode() == 0 && !isOffline() && !candidates.isEmpty();
+        return new RefreshResult<>(candidates, successful, isOffline());
+    }
+
+    public record RefreshResult<T>(List<T> items, boolean successful, boolean offline) {
+        public RefreshResult {
+            items = List.copyOf(items);
+        }
     }
 
     static List<String> parseList(List<String> list) {

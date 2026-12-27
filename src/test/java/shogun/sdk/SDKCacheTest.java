@@ -1,0 +1,83 @@
+package shogun.sdk;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SDKCacheTest {
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void roundTripsParsedListsAndSeparatesSDKManEnvironments() throws IOException {
+        String previousSDKManDir = System.getProperty("shogun.sdkman.dir");
+        String previousCacheDir = System.getProperty("shogun.cache.dir");
+        try {
+            Path sdkManDir = tempDir.resolve("sdkman");
+            Files.createDirectories(sdkManDir.resolve("var"));
+            Files.writeString(sdkManDir.resolve("var/version"), "5.23.0");
+            Files.createDirectories(sdkManDir.resolve("candidates/java/21.0.2-tem"));
+            System.setProperty("shogun.sdkman.dir", sdkManDir.toString());
+            System.setProperty("shogun.cache.dir", tempDir.resolve("cache").toString());
+
+            SDKCache cache = new SDKCache();
+            JavaVersion javaVersion = new JavaVersion("java", "Temurin", false, "21.0.2", "tem", "", "21.0.2-tem");
+            Version mavenVersion = new Version("maven", false, "3.9.9", "");
+            cache.saveCandidates(List.of("java", "maven"));
+            cache.saveVersions("java", List.of(javaVersion));
+            cache.saveVersions("maven", List.of(mavenVersion));
+            cache.saveSDKStatus("SDKMAN 5.23.0", true, false);
+
+            SDKCache.Snapshot restored = new SDKCache().load();
+            assertEquals(List.of("java", "maven"), restored.candidates());
+            assertEquals("SDKMAN 5.23.0", restored.sdkVersion());
+            assertTrue(restored.offline());
+            assertFalse(restored.updateAvailable());
+            JavaVersion restoredJavaVersion = (JavaVersion) restored.versions().get("java").get(0);
+            assertEquals("Temurin", restoredJavaVersion.getVendor());
+            assertEquals("21.0.2-tem", restoredJavaVersion.getIdentifier());
+            assertTrue(restoredJavaVersion.isInstalled());
+            assertEquals("3.9.9", restored.versions().get("maven").get(0).toString());
+
+            System.setProperty("shogun.sdkman.dir", tempDir.resolve("another-sdkman").toString());
+            assertTrue(new SDKCache().load().candidates().isEmpty());
+        } finally {
+            restoreProperty("shogun.sdkman.dir", previousSDKManDir);
+            restoreProperty("shogun.cache.dir", previousCacheDir);
+        }
+    }
+
+    @Test
+    void ignoresCorruptedCache() throws IOException {
+        String previousSDKManDir = System.getProperty("shogun.sdkman.dir");
+        String previousCacheDir = System.getProperty("shogun.cache.dir");
+        try {
+            System.setProperty("shogun.sdkman.dir", tempDir.resolve("sdkman").toString());
+            System.setProperty("shogun.cache.dir", tempDir.resolve("cache").toString());
+            SDKCache cache = new SDKCache();
+            Files.createDirectories(cache.cacheFile().getParent());
+            Files.writeString(cache.cacheFile(), "corrupted");
+
+            assertTrue(cache.load().candidates().isEmpty());
+        } finally {
+            restoreProperty("shogun.sdkman.dir", previousSDKManDir);
+            restoreProperty("shogun.cache.dir", previousCacheDir);
+        }
+    }
+
+    private static void restoreProperty(String key, String value) {
+        if (value == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, value);
+        }
+    }
+}

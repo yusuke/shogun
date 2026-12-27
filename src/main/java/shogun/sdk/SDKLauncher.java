@@ -18,6 +18,10 @@ public class SDKLauncher {
      * @return output
      */
     public static String exec(String... command) {
+        return execWithResult(command).output();
+    }
+
+    public static ExecutionResult execWithResult(String... command) {
         File tempFile = null;
         try {
             tempFile = File.createTempFile("sdk", "log");
@@ -36,12 +40,12 @@ public class SDKLauncher {
             // say yes
             printWriter.write("n\n");
             printWriter.flush();
-            process.waitFor();
+            int exitCode = process.waitFor();
 
             byte[] responseBytes = Files.readAllBytes(tempFile.toPath());
-            String response = trimANSIEscapeCodes(new String(responseBytes));
+            String response = trimANSIEscapeCodes(new String(responseBytes, java.nio.charset.StandardCharsets.UTF_8));
             logger.debug("Response: {}", response);
-            return response;
+            return new ExecutionResult(response, exitCode);
         } catch (IOException | InterruptedException e) {
             throw new RuntimeException(e);
         } finally {
@@ -52,6 +56,9 @@ public class SDKLauncher {
                 }
             }
         }
+    }
+
+    public record ExecutionResult(String output, int exitCode) {
     }
 
     public static void exec(Consumer<Character> charConsumer, String... command) {

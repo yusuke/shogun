@@ -24,6 +24,12 @@ public class TaskTray {
     private final ResourceBundle bundle = ResourceBundle.getBundle("message", Locale.getDefault());
 
     private final SDK sdk = new SDK();
+    private SDKCache sdkCache;
+    private volatile String sdkVersionLabel = "SDKMAN";
+    private volatile boolean sdkOffline;
+    private volatile boolean sdkUpdateAvailable;
+    private final Object sdkStatusLock = new Object();
+    private long sdkStatusRefreshGeneration;
     private SystemTray tray;
     private TrayIcon icon;
     // for the test purpose, set true to skip confirmation dialogs
@@ -33,8 +39,6 @@ public class TaskTray {
     MenuItem versionMenu = new Menu();
     private final MenuItem shogunVersionMenu = new MenuItem("Shogun " + SDK.SHOGUN_VERSION);
     private final MenuItem flushArchivesMenu = new MenuItem();
-    private MenuItem updateMenu = new MenuItem(getMessage(Messages.updateSDKMan));
-
     private final MenuItem quitMenu = new MenuItem(getMessage(Messages.quit));
 
     private final Frame thisFrameMakesDialogsAlwaysOnTop = new Frame();
@@ -117,9 +121,13 @@ public class TaskTray {
     }
 
     private void updateSDK() {
-        if (sdk.isUpdateAvailable()) {
+        if (sdkUpdateAvailable) {
             execute(() -> {
-                sdk.updateSDKMAN();
+                invalidateSDKStatusRefresh();
+                sdk.getVersion();
+                if (sdk.isUpdateAvailable()) {
+                    sdk.updateSDKMAN();
+                }
                 initializeMenuItems();
             });
         }
@@ -129,7 +137,7 @@ public class TaskTray {
     private void flushArchivesClicked() {
         execute(() -> {
             sdk.flushArchives();
-            invokeLater(this::setFlushArchivesMenuLabel);
+            invokeLater(TaskTray.this::setFlushArchivesMenuLabel);
         });
     }
 
@@ -234,69 +242,143 @@ public class TaskTray {
         System.exit(0);
     }
 
-    private final Map<String, Candidate> candidateMap = new HashMap<>();
+    private final Map<String, Candidate> candidateMap = new ConcurrentHashMap<>();
 
     private synchronized void initializeMenuItems() {
         logger.debug("Initializing menu items.");
+        boolean sdkInstalled = sdk.isInstalled();
+        if (!sdkInstalled) {
+            sdkVersionLabel = "SDKMAN";
+            sdkOffline = false;
+            sdkUpdateAvailable = false;
+            initializeVersionMenu();
+            return;
+        }
+
+        if (sdkCache == null) {
+            sdkCache = new SDKCache();
+        }
+        SDKCache.Snapshot snapshot = sdkCache.load();
+        if (!snapshot.sdkVersion().isEmpty()) {
+            sdkVersionLabel = snapshot.sdkVersion();
+        }
+        sdkOffline = snapshot.offline();
+        sdkUpdateAvailable = snapshot.updateAvailable();
+
+        Set<String> installedCandidates = new TreeSet<>(sdk.getInstalledCandidates());
+        Set<String> candidates = new TreeSet<>(installedCandidates);
+        candidates.addAll(snapshot.candidates());
+        candidates.addAll(candidateMap.keySet());
         initializeVersionMenu();
 
-        List<String> installedCandidates = new ArrayList<>();
-        if (sdk.isInstalled()) {
-            sdk.getInstalledCandidates()
-                    .forEach(e -> {
-                        logger.debug("Installed candidate: {}", e);
-                        installedCandidates.add(e);
-                        candidateMap.computeIfAbsent(e, e2 -> new Candidate(e, true));
-                    });
+        for (String candidate : candidates) {
+            boolean installed = installedCandidates.contains(candidate);
+            Candidate candidateMenu = candidateMap.computeIfAbsent(candidate, name -> new Candidate(name, installed));
+            List<Version> cachedVersions = snapshot.versions().get(candidate);
+            if (cachedVersions != null) {
+                candidateMenu.showCachedVersions(cachedVersions);
+            }
         }
-        if (!sdk.isOffline()) {
-            logger.debug("Offline mode.");
-            // list available candidates
-            sdk.listCandidates().stream()
-                    .filter(e -> !installedCandidates.contains(e))
-                    .forEach(e -> {
-                        logger.debug("Available candidate: {}", e);
-                        installedCandidates.add(e);
-                        candidateMap.computeIfAbsent(e, e2 -> new Candidate(e, false));
-                    });
+
+        long statusGeneration;
+        synchronized (sdkStatusLock) {
+            statusGeneration = ++sdkStatusRefreshGeneration;
         }
-        installedCandidates.forEach(e -> executeInBackground(() -> candidateMap.get(e).refreshMenus()));
+        executeInBackground(() -> refreshSDKStatus(statusGeneration));
+        executeInBackground(this::refreshCandidateNames);
+        candidates.forEach(candidate -> executeInBackground(() -> candidateMap.get(candidate).refreshMenus()));
+    }
+
+    private void invalidateSDKStatusRefresh() {
+        synchronized (sdkStatusLock) {
+            sdkStatusRefreshGeneration++;
+        }
+    }
+
+    private void refreshSDKStatus(long generation) {
+        SDK statusSDK = new SDK();
+        try {
+            String version = statusSDK.refreshVersion();
+            boolean offline = statusSDK.isOffline();
+            boolean updateAvailable = statusSDK.isUpdateAvailable();
+            synchronized (sdkStatusLock) {
+                if (generation != sdkStatusRefreshGeneration) {
+                    return;
+                }
+                sdkVersionLabel = version;
+                sdkOffline = offline;
+                sdkUpdateAvailable = updateAvailable;
+                sdkCache.saveSDKStatus(version, offline, updateAvailable);
+            }
+            initializeVersionMenu();
+        } catch (RuntimeException e) {
+            logger.warn("Failed to refresh SDKMAN! status; retaining cached status", e);
+        }
+    }
+
+    private void refreshCandidateNames() {
+        SDK candidatesSDK = new SDK();
+        SDK.RefreshResult<String> result = candidatesSDK.refreshCandidates();
+        if (!result.successful()) {
+            logger.debug("Could not refresh SDKMAN! candidates; retaining cached list");
+            return;
+        }
+        sdkCache.saveCandidates(result.items());
+        Set<String> installedCandidates = new HashSet<>(sdk.getInstalledCandidates());
+        for (String candidate : result.items()) {
+            boolean[] created = {false};
+            Candidate candidateMenu = candidateMap.computeIfAbsent(candidate, name -> {
+                created[0] = true;
+                return new Candidate(name, installedCandidates.contains(name));
+            });
+            if (created[0]) {
+                executeInBackground(candidateMenu::refreshMenus);
+            }
+        }
     }
 
     private void initializeVersionMenu() {
-        invokeLater(() -> popup.remove(versionMenu));
+        MenuItem oldVersionMenu = versionMenu;
+        MenuItem newVersionMenu;
         if (sdk.isInstalled()) {
-            Menu newVersionMenu = new Menu();
-            String label = sdk.getVersion();
-            if (sdk.isOffline()) {
+            Menu menu = new Menu();
+            String label = sdkVersionLabel;
+            if (sdkOffline) {
                 label += " (" + getMessage(Messages.offline) + ")";
             }
-            if (sdk.isUpdateAvailable()) {
+            if (sdkUpdateAvailable) {
                 label += " (" + getMessage(Messages.updateAvailable) + ")";
+                MenuItem updateMenu = new MenuItem(getMessage(Messages.updateSDKMan));
                 updateMenu.addActionListener(e -> updateSDK());
-                newVersionMenu.add(updateMenu);
+                menu.add(updateMenu);
             }
-            newVersionMenu.setLabel(label);
+            menu.setLabel(label);
 
             MenuItem refreshMenu = new MenuItem(getMessage(Messages.refresh));
             refreshMenu.addActionListener(e -> refreshMenuClicked());
-            newVersionMenu.add(refreshMenu);
-
-            setFlushArchivesMenuLabel();
-            newVersionMenu.add(flushArchivesMenu);
-
-            versionMenu = newVersionMenu;
+            menu.add(refreshMenu);
+            menu.add(flushArchivesMenu);
+            newVersionMenu = menu;
         } else {
-            versionMenu = new MenuItem(getMessage(Messages.installSDKMan));
-            versionMenu.addActionListener(e -> installSDK());
+            MenuItem installMenu = new MenuItem(getMessage(Messages.installSDKMan));
+            installMenu.addActionListener(e -> installSDK());
+            newVersionMenu = installMenu;
         }
-
-        invokeLater(() -> popup.insert(versionMenu, popup.getItemCount() - 2));
+        versionMenu = newVersionMenu;
+        invokeLater(() -> {
+            popup.remove(oldVersionMenu);
+            if (sdk.isInstalled()) {
+                setFlushArchivesMenuLabel();
+            }
+            popup.insert(newVersionMenu, popup.getItemCount() - 2);
+        });
     }
 
     class Candidate {
         private final String candidate;
-        private List<Version> versions;
+        private volatile List<Version> versions = List.of();
+        private final Object commandLock = new Object();
+        private long refreshGeneration;
         final Menu candidateMenu;
 
         Candidate(String candidate, boolean installed) {
@@ -312,10 +394,45 @@ public class TaskTray {
 
         void refreshMenus() {
             logger.debug("Refreshing menus for: {}", candidate);
-            this.versions = sdk.list(candidate);
+            long generation;
+            synchronized (this) {
+                generation = ++refreshGeneration;
+            }
+            SDK candidateSDK = new SDK();
+            SDK.RefreshResult<Version> result;
+            synchronized (commandLock) {
+                result = candidateSDK.refreshVersions(candidate);
+            }
+            synchronized (this) {
+                if (generation != refreshGeneration) {
+                    return;
+                }
+                if (result.successful()) {
+                    sdkCache.saveVersions(candidate, result.items());
+                    setVersions(result.items(), true);
+                } else if (result.offline() && !result.items().isEmpty()) {
+                    setVersions(mergeVersions(versions, result.items()), true);
+                } else {
+                    logger.debug("Could not refresh versions for {}; retaining cached list", candidate);
+                }
+            }
+        }
+
+        synchronized void showCachedVersions(List<Version> cachedVersions) {
+            setVersions(cachedVersions, false);
+        }
+
+        private List<Version> mergeVersions(List<Version> existing, List<Version> refreshed) {
+            Map<String, Version> merged = new LinkedHashMap<>();
+            existing.forEach(version -> merged.put(version.getIdentifier(), version));
+            refreshed.forEach(version -> merged.put(version.getIdentifier(), version));
+            return new ArrayList<>(merged.values());
+        }
+
+        private void setVersions(List<Version> newVersions, boolean scanLocalJDKs) {
             List<Version> sortedVersions = new ArrayList<>();
-            versions.stream().filter(e -> e.isInstalled() || e.isLocallyInstalled()).forEach(sortedVersions::add);
-            if ("java".equals(candidate)) {
+            newVersions.stream().filter(e -> e.isInstalled() || e.isLocallyInstalled()).forEach(sortedVersions::add);
+            if (scanLocalJDKs && "java".equals(candidate)) {
                 Platform.isMac(() -> {
                     logger.debug("Scanning JDK(s) not managed by SDKMAN!");
                     List<NotRegisteredVersion> jdkList = JDKScanner.scan();
@@ -323,7 +440,7 @@ public class TaskTray {
                     sortedVersions.addAll(jdkList);
                 });
             }
-            versions.stream().filter(e -> !e.isInstalled() && !e.isLocallyInstalled()).forEach(sortedVersions::add);
+            newVersions.stream().filter(e -> !e.isInstalled() && !e.isLocallyInstalled()).forEach(sortedVersions::add);
             this.versions = sortedVersions;
             invokeLater(() -> {
                 candidateMenu.removeAll();
@@ -335,7 +452,7 @@ public class TaskTray {
                     candidateMenu.add(menu);
                 }
             });
-            setFlushArchivesMenuLabel();
+            invokeLater(TaskTray.this::setFlushArchivesMenuLabel);
         }
 
         private boolean isInstalled() {
@@ -364,9 +481,12 @@ public class TaskTray {
         void setDefault(Version version) {
             execute(() -> {
                 logger.debug("Set default: {}", version);
+                invalidatePendingRefresh();
                 Menu menu = candidateMenu;
                 Optional<Version> lastDefault = versions.stream().filter(Version::isUse).findFirst();
-                sdk.makeDefault(version.getCandidate(), version);
+                synchronized (commandLock) {
+                    sdk.makeDefault(version.getCandidate(), version);
+                }
 
                 Version newDefaultVersion = versions.get(versions.indexOf(version));
                 newDefaultVersion.setUse(true);
@@ -385,9 +505,16 @@ public class TaskTray {
 
         void installNativeImageCommand(Version version) {
             execute(() -> {
-                GraalUtil.installNativeImageCommand(version);
+                invalidatePendingRefresh();
+                synchronized (commandLock) {
+                    GraalUtil.installNativeImageCommand(version);
+                }
                 refreshMenus();
             });
+        }
+
+        private synchronized void invalidatePendingRefresh() {
+            refreshGeneration++;
         }
 
         void install(Version version, Consumer<String> progressConsumer, Runnable onFinished) {
@@ -401,8 +528,11 @@ public class TaskTray {
             if (response == JOptionPane.OK_OPTION) {
                 execute(() -> {
                     logger.debug("Install: {}", version);
+                    invalidatePendingRefresh();
                     var wasInstalled = isInstalled();
-                    sdk.install(version, progressConsumer);
+                    synchronized (commandLock) {
+                        sdk.install(version, progressConsumer);
+                    }
                     onFinished.run();
                     refreshMenus();
                     if (!wasInstalled) {
@@ -424,6 +554,7 @@ public class TaskTray {
                 invokeLater(() -> uninstallItem.setEnabled(false));
                 execute(() -> {
                     logger.debug("Uninstall: {}", version);
+                    invalidatePendingRefresh();
                     if (!version.isInstalled() && !version.isLocallyInstalled()) {
                         refreshMenus();
                         if (!isInstalled()) {
@@ -434,7 +565,9 @@ public class TaskTray {
                         return;
                     }
                     var wasInstalled = isInstalled();
-                    sdk.uninstall(version);
+                    synchronized (commandLock) {
+                        sdk.uninstall(version);
+                    }
                     refreshMenus();
                     if (wasInstalled && !isInstalled()) {
                         // no version of this candidate is installed anymore. move to available candidates list

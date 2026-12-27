@@ -11,6 +11,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class SDKLauncherTest {
     @Test
+    void execWithResultReturnsOutputAndExitCode() {
+        SDKLauncher.ExecutionResult result = SDKLauncher.execWithResult("printf 'hello\\n'; exit 7");
+
+        assertEquals("hello\n", result.output());
+        assertEquals(7, result.exitCode());
+    }
+
+    @Test
     void trimANSIEscapeCodes() {
         // 8 Colors
         assertEquals("Black", SDKLauncher.trimANSIEscapeCodes("\u001b[30mBlack\u001B[0m"));
