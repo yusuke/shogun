@@ -12,7 +12,7 @@ plugins {
 }
 
 group = "shogun"
-version = "1.0.11"
+version = "2.0.0"
 
 repositories {
     mavenCentral()
@@ -20,13 +20,13 @@ repositories {
 
 dependencies {
     implementation("org.slf4j:slf4j-api:2.0.17")
-    implementation("ch.qos.logback:logback-core:1.5.34")
-    implementation("ch.qos.logback:logback-classic:1.5.34")
+    implementation("ch.qos.logback:logback-core:1.6.3")
+    implementation("ch.qos.logback:logback-classic:1.5.38")
     compileOnly("org.jetbrains:annotations:17.0.0")
     testCompileOnly("org.jetbrains:annotations:17.0.0")
 
-    testImplementation("org.junit.jupiter:junit-jupiter:5.5.0")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.5.0")
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.2")
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -124,13 +124,19 @@ tasks.register("nativeApp") {
         val nativeImageDirectory = layout.buildDirectory.dir("native-image").get().asFile
         val nativeExecutable = nativeImageDirectory.resolve("Shogun")
         if (!nativeExecutable.isFile) {
-            throw GradleException("Native Image executable was not found at ${nativeExecutable.absolutePath}.")
+            throw GradleException(
+                "Native Image executable was not found at ${nativeExecutable.absolutePath}. " +
+                    "Run `./gradlew nativeImage` with GRAALVM_HOME or -PgraalvmHome set, or omit -x nativeImage."
+            )
         }
         val sharedLibraries = nativeImageDirectory.listFiles()
             ?.filter { it.isFile && it.extension == "dylib" }
             .orEmpty()
         if (sharedLibraries.isEmpty()) {
-            throw GradleException("No Native Image macOS shared libraries were found in ${nativeImageDirectory.absolutePath}.")
+            throw GradleException(
+                "No Native Image macOS shared libraries were found in ${nativeImageDirectory.absolutePath}. " +
+                    "Run `./gradlew nativeImage` with GRAALVM_HOME or -PgraalvmHome set, or omit -x nativeImage."
+            )
         }
 
         val buildDirectory = layout.buildDirectory.get().asFile
