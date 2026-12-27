@@ -4,17 +4,37 @@ import java.util.concurrent.TimeUnit;
 
 class TaskActivity {
     private int activeTasks;
+    private int activeAnimatedTasks;
+    private final ThreadLocal<Boolean> animationContext = new ThreadLocal<>();
 
     synchronized Runnable track(Runnable task) {
+        Boolean currentAnimation = animationContext.get();
+        return track(task, currentAnimation == null || currentAnimation);
+    }
+
+    synchronized Runnable track(Runnable task, boolean animate) {
         activeTasks++;
+        if (animate) {
+            activeAnimatedTasks++;
+        }
         notifyAll();
         return () -> {
+            Boolean previousAnimation = animationContext.get();
+            animationContext.set(animate);
             try {
                 task.run();
             } finally {
+                if (previousAnimation == null) {
+                    animationContext.remove();
+                } else {
+                    animationContext.set(previousAnimation);
+                }
                 synchronized (TaskActivity.this) {
                     activeTasks--;
-                    if (activeTasks == 0) {
+                    if (animate) {
+                        activeAnimatedTasks--;
+                    }
+                    if (activeTasks == 0 || activeAnimatedTasks == 0) {
                         notifyAll();
                     }
                 }
@@ -23,11 +43,11 @@ class TaskActivity {
     }
 
     synchronized boolean isActive() {
-        return activeTasks > 0;
+        return activeAnimatedTasks > 0;
     }
 
     synchronized void awaitActive() throws InterruptedException {
-        while (activeTasks == 0) {
+        while (activeAnimatedTasks == 0) {
             wait();
         }
     }
@@ -50,13 +70,13 @@ class TaskActivity {
     }
 
     synchronized void runIfActive(Runnable runnable) {
-        if (activeTasks > 0) {
+        if (activeAnimatedTasks > 0) {
             runnable.run();
         }
     }
 
     synchronized void runIfIdle(Runnable runnable) {
-        if (activeTasks == 0) {
+        if (activeAnimatedTasks == 0) {
             runnable.run();
         }
     }

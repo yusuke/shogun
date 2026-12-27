@@ -25,5 +25,8 @@ enum Messages {
     showInExplorer,
     unregister,
     installNativeImage,
-    updateAvailable
+    updateAvailable,
+    refreshSDKStatus,
+    refreshCandidates,
+    refreshVersions
 }

@@ -73,6 +73,20 @@ class SDKCacheTest {
         }
     }
 
+    @Test
+    void identifiesEmptyAndPartiallyRestorableSnapshots() {
+        SDKCache.Snapshot empty = new SDKCache.Snapshot(List.of(), java.util.Map.of(), "", false, false, 0);
+        SDKCache.Snapshot cachedStatus = new SDKCache.Snapshot(List.of(), java.util.Map.of(), "SDKMAN 5.23.0", false, false, 1);
+        SDKCache.Snapshot emptyVersionList = new SDKCache.Snapshot(List.of(), java.util.Map.of("java", List.of()), "", false, false, 1);
+        SDKCache.Snapshot cachedCandidateVersions = new SDKCache.Snapshot(List.of(),
+                java.util.Map.of("java", List.of(new Version("java", false, "21.0.2", ""))), "", false, false, 1);
+
+        assertFalse(empty.hasCachedData());
+        assertFalse(emptyVersionList.hasCachedData());
+        assertTrue(cachedStatus.hasCachedData());
+        assertTrue(cachedCandidateVersions.hasCachedData());
+    }
+
     private static void restoreProperty(String key, String value) {
         if (value == null) {
             System.clearProperty(key);

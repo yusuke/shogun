@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -58,6 +59,7 @@ class TaskTrayTest {
         int menuCount = 4;
 
         assertEquals(installedCandidates.size() + menuCount, rootMenu.getItemCount(), "showing all installed candidates");
+        verifyBackgroundTaskMenu(rootMenu);
         List<String> strings = sdk.listCandidates();
         int numberOfAvailableCandidates = strings.size() - installedCandidates.size();
         assertEquals(numberOfAvailableCandidates, availableCandidates.getItemCount(), "showing all available candidates");
@@ -193,6 +195,40 @@ class TaskTrayTest {
 
     private void waitForTaskToFinish() throws InterruptedException {
         assertTrue(taskTray.waitForActionToFinish(5, TimeUnit.MINUTES), "Timed out while waiting for TaskTray work");
+    }
+
+    private void verifyBackgroundTaskMenu(Element rootMenu) throws InterruptedException {
+        String label = "Background task test";
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        taskTray.executeInBackground(label, () -> {
+            started.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting for the test to release the background task");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        });
+
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            CountDownLatch menuUpdated = new CountDownLatch(1);
+            EventQueue.invokeLater(menuUpdated::countDown);
+            assertTrue(menuUpdated.await(5, TimeUnit.SECONDS));
+
+            List<String> labels = rootMenu.labels();
+            int taskIndex = labels.indexOf(label);
+            assertEquals(labels.indexOf("Shogun " + SDK.SHOGUN_VERSION) + 1, taskIndex);
+            assertEquals(labels.indexOf(taskTray.getMessage(Messages.quit)) - 1, taskIndex);
+        } finally {
+            release.countDown();
+        }
+
+        waitForTaskToFinish();
+        assertFalse(rootMenu.labels().contains(label));
     }
 
     @AfterEach

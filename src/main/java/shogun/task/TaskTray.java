@@ -40,6 +40,8 @@ public class TaskTray {
     private final MenuItem shogunVersionMenu = new MenuItem("Shogun " + SDK.SHOGUN_VERSION);
     private final MenuItem flushArchivesMenu = new MenuItem();
     private final MenuItem quitMenu = new MenuItem(getMessage(Messages.quit));
+    private final Map<Long, MenuItem> backgroundTaskMenuItems = new HashMap<>();
+    private final Set<MenuItem> progressMenuItems = new HashSet<>();
 
     private final Frame thisFrameMakesDialogsAlwaysOnTop = new Frame();
     private final List<Image> animatedDuke;
@@ -98,14 +100,54 @@ public class TaskTray {
         }
     }
 
-    private void executeInBackground(Runnable runnable) {
-        taskQueue.executeInBackground(taskActivity.track(() -> {
+    void executeInBackground(String label, Runnable runnable) {
+        executeInBackground(label, runnable, true);
+    }
+
+    private void executeInBackground(String label, Runnable runnable, boolean animate) {
+        taskQueue.executeInBackground(taskActivity.track(trackBackgroundTask(label, runnable), animate));
+    }
+
+    private final BackgroundTaskTracker backgroundTaskTracker = new BackgroundTaskTracker(this::backgroundTaskChanged);
+
+    private Runnable trackBackgroundTask(String label, Runnable runnable) {
+        return backgroundTaskTracker.track(label, () -> {
             try {
                 runnable.run();
             } catch (Exception e) {
                 logger.error("Exception in execute", e);
             }
-        }));
+        });
+    }
+
+    private void backgroundTaskChanged(BackgroundTaskTracker.Event event) {
+        invokeLater(() -> {
+            if (event.started()) {
+                MenuItem item = new MenuItem(event.task().label());
+                item.setEnabled(false);
+                backgroundTaskMenuItems.put(event.task().id(), item);
+                insertBeforeQuit(item);
+            } else {
+                MenuItem item = backgroundTaskMenuItems.remove(event.task().id());
+                if (item != null) {
+                    popup.remove(item);
+                }
+            }
+        });
+    }
+
+    private void insertBeforeQuit(MenuItem item) {
+        popup.insert(item, Math.max(0, popup.getItemCount() - 1));
+    }
+
+    private void addProgressMenuItem(MenuItem item) {
+        progressMenuItems.add(item);
+        insertBeforeQuit(item);
+    }
+
+    private void removeProgressMenuItem(MenuItem item) {
+        progressMenuItems.remove(item);
+        popup.remove(item);
     }
 
     private void refreshMenuClicked() {
@@ -259,6 +301,7 @@ public class TaskTray {
             sdkCache = new SDKCache();
         }
         SDKCache.Snapshot snapshot = sdkCache.load();
+        boolean animateRefresh = !snapshot.hasCachedData();
         if (!snapshot.sdkVersion().isEmpty()) {
             sdkVersionLabel = snapshot.sdkVersion();
         }
@@ -284,9 +327,10 @@ public class TaskTray {
         synchronized (sdkStatusLock) {
             statusGeneration = ++sdkStatusRefreshGeneration;
         }
-        executeInBackground(() -> refreshSDKStatus(statusGeneration));
-        executeInBackground(this::refreshCandidateNames);
-        candidates.forEach(candidate -> executeInBackground(() -> candidateMap.get(candidate).refreshMenus()));
+        executeInBackground(getMessage(Messages.refreshSDKStatus), () -> refreshSDKStatus(statusGeneration), animateRefresh);
+        executeInBackground(getMessage(Messages.refreshCandidates), this::refreshCandidateNames, animateRefresh);
+        candidates.forEach(candidate -> executeInBackground(getMessage(Messages.refreshVersions, candidate),
+                () -> candidateMap.get(candidate).refreshMenus(), animateRefresh));
     }
 
     private void invalidateSDKStatusRefresh() {
@@ -332,7 +376,7 @@ public class TaskTray {
                 return new Candidate(name, installedCandidates.contains(name));
             });
             if (created[0]) {
-                executeInBackground(candidateMenu::refreshMenus);
+                executeInBackground(getMessage(Messages.refreshVersions, candidate), candidateMenu::refreshMenus);
             }
         }
     }
@@ -370,7 +414,8 @@ public class TaskTray {
             if (sdk.isInstalled()) {
                 setFlushArchivesMenuLabel();
             }
-            popup.insert(newVersionMenu, popup.getItemCount() - 2);
+            int transientItemCount = backgroundTaskMenuItems.size() + progressMenuItems.size();
+            popup.insert(newVersionMenu, Math.max(0, popup.getItemCount() - transientItemCount - 2));
         });
     }
 
@@ -659,7 +704,7 @@ public class TaskTray {
                     menuItem.setEnabled(false);
                     MenuItem installingLabel = new MenuItem();
                     installingLabel.setEnabled(false);
-                    popup.add(installingLabel);
+                    addProgressMenuItem(installingLabel);
 
                     String waitingForStartLabel = toInstallingLabel(version, "Waiting for start...");
                     menu.setLabel(withUsePrefix(version, waitingForStartLabel));
@@ -671,7 +716,7 @@ public class TaskTray {
                             menu.setLabel(withUsePrefix(version, progressLabel));
                             installingLabel.setLabel(withCandidate(version, progressLabel));
                         });
-                    }, () -> invokeLater(() -> popup.remove(installingLabel)));
+                    }, () -> invokeLater(() -> removeProgressMenuItem(installingLabel)));
                 });
                 menu.add(menuItem);
             }

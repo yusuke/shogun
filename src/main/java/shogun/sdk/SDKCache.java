@@ -216,6 +216,11 @@ public final class SDKCache {
             sdkVersion = sdkVersion == null ? "" : sdkVersion;
         }
 
+        public boolean hasCachedData() {
+            return !sdkVersion.isEmpty() || !candidates.isEmpty()
+                    || versions.values().stream().anyMatch(candidateVersions -> !candidateVersions.isEmpty());
+        }
+
         private static Snapshot empty() {
             return new Snapshot(List.of(), Map.of(), "", false, false, 0);
         }
