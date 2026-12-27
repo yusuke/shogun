@@ -8,10 +8,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v1
-    - name: Set up JDK 11
-      uses: actions/setup-java@v1
+    - uses: actions/checkout@v7
+    - name: Set up JDK 27
+      uses: actions/setup-java@v6
       with:
-        java-version: 11
+        distribution: temurin
+        java-version: '27'
+        cache: maven
     - name: Build with Maven
       run: mvn package --file pom.xml

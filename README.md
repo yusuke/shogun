@@ -21,6 +21,10 @@ Currently you can:
  - Reveal specified JDK Home in Finder
   from OS Task tray.
   
-## How to Build 
-Java 11 is required to build Shogun. To build Shogun, have Java 11 installed on your mac, and run `$ mvn clean package`
-Shogun.app will be located at target/.
+## How to Build
+Java 27 is required to build Shogun. Run `mvn clean package` to build the executable JAR at `target/shogun-1.0.11.jar`.
+
+To create a macOS application image, run `mvn -Ppackage-app package`. `Shogun.app` will be located at `target/jpackage/`.
+The packaging profile requires the JDK 27 `jpackage` tool. It defaults to an application image; on macOS, use `-Djpackage.type=dmg` or `-Djpackage.type=pkg` to request an installer package.
+
+On Linux, the same command creates an application image at `target/jpackage/Shogun/`. Use `-Djpackage.type=deb` to request a deb package (requires `fakeroot` and `binutils`). Packaging on Windows has not been verified.

@@ -11,11 +11,9 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <maven.compiler.source>11</maven.compiler.source>
-        <maven.compiler.target>11</maven.compiler.target>
-        <java.version>11</java.version>
-        <jpackager.executable>${project.basedir}/jdk.packager/jpackager</jpackager.executable>
-        <jpackager.icon>${project.basedir}/package/Shogun.icns</jpackager.icon>
+        <maven.compiler.source>27</maven.compiler.source>
+        <maven.compiler.target>27</maven.compiler.target>
+        <java.version>27</java.version>
         <excludedGroups>integration</excludedGroups>
     </properties>
 
@@ -94,65 +92,11 @@
                 </configuration>
             </plugin>
             <plugin>
-                <groupId>org.codehaus.mojo</groupId>
-                <artifactId>exec-maven-plugin</artifactId>
-                <version>1.6.0</version>
-                <executions>
-                    <execution>
-                        <id>create-package</id>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>exec</goal>
-                        </goals>
-                        <configuration>
-                            <executable>${jpackager.executable}</executable>
-                            <workingDirectory>${project.build.directory}</workingDirectory>
-                            <longModulepath>false</longModulepath>
-                            <environmentVariables>
-                                <JAVA_HOME>${java.home}</JAVA_HOME>
-                            </environmentVariables>
-                            <arguments>
-                                <argument>create-installer</argument>
-                                <argument>--verbose</argument>
-                                <argument>--echo-mode</argument>
-                                <argument>--jvm-args</argument>
-                                <argument>-Xmx12m -Xms12m -XX:+UseSerialGC -Xverify:none
-                                    -XX:ErrorFile=$USER_HOME/java_error_in_idea_%p.log
-                                    -XX:HeapDumpPath=$USER_HOME/java_error_in_idea.hprof
-                                </argument>
-                                <argument>--copyright</argument>
-                                <argument>Yusuke Yamamoto</argument>
-                                <argument>--vendor</argument>
-                                <argument>Yusuke Yamamoto</argument>
-                                <argument>--icon</argument>
-                                <argument>${jpackager.icon}</argument>
-                                <argument>--input</argument>
-                                <argument>${project.build.directory}/</argument>
-                                <argument>--class</argument>
-                                <argument>shogun.Shogun</argument>
-                                <argument>--main-jar</argument>
-                                <argument>./${project.artifactId}-${project.version}.jar</argument>
-                                <argument>--output</argument>
-                                <argument>./</argument>
-                                <argument>--singleton</argument>
-                                <argument>--identifier</argument>
-                                <argument>com.samuraism.Shogun</argument>
-                                <argument>--name</argument>
-                                <argument>Shogun</argument>
-                                <argument>--add-modules</argument>
-                                <argument>java.base,java.desktop,java.naming</argument>
-                                <argument>--strip-native-commands</argument>
-                            </arguments>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.8.1</version>
                 <configuration>
-                    <release>11</release>
+                    <release>27</release>
                 </configuration>
             </plugin>
             <plugin>
@@ -167,6 +111,9 @@
                         </goals>
                         <configuration>
                             <rules>
+                                <requireJavaVersion>
+                                    <version>[27,)</version>
+                                </requireJavaVersion>
                                 <requireMavenVersion>
                                     <version>3.0.5</version>
                                 </requireMavenVersion>
@@ -189,6 +136,88 @@
     </build>
     <profiles>
         <profile>
+            <id>package-app</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-antrun-plugin</artifactId>
+                        <version>3.1.0</version>
+                        <executions>
+                            <execution>
+                                <id>prepare-jpackage-input</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>run</goal>
+                                </goals>
+                                <configuration>
+                                    <target>
+                                        <delete dir="${project.build.directory}/jpackage" quiet="true"/>
+                                        <delete dir="${project.build.directory}/jpackage-input" quiet="true"/>
+                                        <mkdir dir="${project.build.directory}/jpackage-input"/>
+                                        <copy file="${project.build.directory}/${project.artifactId}-${project.version}.jar"
+                                              todir="${project.build.directory}/jpackage-input"/>
+                                    </target>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>3.5.0</version>
+                        <executions>
+                            <execution>
+                                <id>create-package</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>${jpackage.executable}</executable>
+                                    <workingDirectory>${project.basedir}</workingDirectory>
+                                    <arguments>
+                                        <argument>--type</argument>
+                                        <argument>${jpackage.type}</argument>
+                                        <argument>--input</argument>
+                                        <argument>${project.build.directory}/jpackage-input</argument>
+                                        <argument>--main-jar</argument>
+                                        <argument>${project.artifactId}-${project.version}.jar</argument>
+                                        <argument>--main-class</argument>
+                                        <argument>shogun.Shogun</argument>
+                                        <argument>--dest</argument>
+                                        <argument>${project.build.directory}/jpackage</argument>
+                                        <argument>--name</argument>
+                                        <argument>Shogun</argument>
+                                        <argument>--app-version</argument>
+                                        <argument>${project.version}</argument>
+                                        <argument>--vendor</argument>
+                                        <argument>Yusuke Yamamoto</argument>
+                                        <argument>--copyright</argument>
+                                        <argument>Yusuke Yamamoto</argument>
+                                        <argument>--add-modules</argument>
+                                        <argument>java.base,java.desktop,java.naming</argument>
+                                        <argument>--java-options</argument>
+                                        <argument>-Xmx12m</argument>
+                                        <argument>--java-options</argument>
+                                        <argument>-Xms12m</argument>
+                                        <argument>--java-options</argument>
+                                        <argument>-XX:+UseSerialGC</argument>
+                                        <argument>@${jpackage.arguments}</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+            <properties>
+                <jpackage.type>app-image</jpackage.type>
+                <jpackage.executable>${java.home}/bin/jpackage</jpackage.executable>
+                <jpackage.arguments>${project.basedir}/package/jpackage-mac.args</jpackage.arguments>
+            </properties>
+        </profile>
+        <profile>
             <id>integration-tests</id>
             <properties>
                 <excludedGroups>none</excludedGroups>
@@ -200,8 +229,17 @@
                 <os><family>windows</family></os>
             </activation>
             <properties>
-                <jpackager.executable>${java.home}/bin/jpackager</jpackager.executable>
-                <jpackager.icon>${project.basedir}/package/windows/Shogun.ico</jpackager.icon>
+                <jpackage.executable>${java.home}/bin/jpackage.exe</jpackage.executable>
+                <jpackage.arguments>${project.basedir}/package/windows/jpackage.args</jpackage.arguments>
+            </properties>
+        </profile>
+        <profile>
+            <id>linux</id>
+            <activation>
+                <os><name>Linux</name></os>
+            </activation>
+            <properties>
+                <jpackage.arguments>${project.basedir}/package/linux/jpackage.args</jpackage.arguments>
             </properties>
         </profile>
     </profiles>
