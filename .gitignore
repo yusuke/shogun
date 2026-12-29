@@ -12,3 +12,7 @@ jdk.packager/
 /release/*.pem
 /release/*.p8
 /release/*.key
+/release/*.md
+
+AGENTS.md
+SPECIFICATION.md
