@@ -1,0 +1,9 @@
+# Copy this file to release.properties and fill in the values for your release.
+# Keep the Ed25519 private key outside the checkout and restrict it to your user.
+sparklePublicKey=REPLACE_WITH_BASE64_ED25519_PUBLIC_KEY
+sparklePrivateKeyPath=/absolute/path/outside/shogun/sparkle-private.pem
+signingIdentity=Developer ID Application: YOUR NAME (TEAMID)
+teamId=TEAMID
+notaryProfile=ShogunNotary
+opensslPath=openssl
+macArchitecture=arm64

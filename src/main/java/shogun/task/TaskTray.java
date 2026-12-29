@@ -43,6 +43,7 @@ public class TaskTray {
     private final ProgressTooltip progressTooltip = new ProgressTooltip();
 
     private final Frame thisFrameMakesDialogsAlwaysOnTop = new Frame();
+    private final SparkleUpdateService sparkleUpdateService;
     private final List<Image> animatedDuke;
     private final DukeThread duke;
 
@@ -54,13 +55,18 @@ public class TaskTray {
             animatedDuke.add(image);
         }
         duke = new DukeThread();
+        sparkleUpdateService = SparkleUpdateService.create(thisFrameMakesDialogsAlwaysOnTop);
         flushArchivesMenu.addActionListener(e -> flushArchivesClicked());
-        shogunVersionMenu.setEnabled(false);
         invokeLater(() -> {
+            shogunVersionMenu.setEnabled(sparkleUpdateService.isEnabled());
+            shogunVersionMenu.addActionListener(e -> execute(sparkleUpdateService::checkForUpdates));
             popup.add(availableCandidatesMenu);
             popup.add(shogunVersionMenu);
             quitMenu.addActionListener(e -> quit());
             popup.add(quitMenu);
+            if (sparkleUpdateService.isEnabled()) {
+                execute(sparkleUpdateService::checkForUpdates);
+            }
         });
     }
 
@@ -274,6 +280,9 @@ public class TaskTray {
         });
         duke.start();
         execute(() -> initializeMenuItems(false));
+        if (sparkleUpdateService.isEnabled()) {
+            execute(sparkleUpdateService::checkForUpdates);
+        }
     }
 
     TrayIcon createTrayIcon() {
@@ -284,6 +293,7 @@ public class TaskTray {
 
     private void quit() {
         invokeLater(() -> tray.remove(icon));
+        sparkleUpdateService.close();
         MacOSNativeImageEventLoop.stop();
         System.exit(0);
     }

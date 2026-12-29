@@ -8,3 +8,7 @@ uiDesigner.xml
 misc.xml
 jdk.packager/
 .DS_Store
+/release/release.properties
+/release/*.pem
+/release/*.p8
+/release/*.key

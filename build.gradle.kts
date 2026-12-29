@@ -19,9 +19,10 @@ repositories {
 }
 
 dependencies {
+    implementation("io.github.rygel:sparkle4j:0.5.6")
     implementation("org.slf4j:slf4j-api:2.0.17")
-    implementation("ch.qos.logback:logback-core:1.6.3")
-    implementation("ch.qos.logback:logback-classic:1.5.38")
+    implementation("ch.qos.logback:logback-core:1.6.10")
+    implementation("ch.qos.logback:logback-classic:1.6.10")
     compileOnly("org.jetbrains:annotations:17.0.0")
     testCompileOnly("org.jetbrains:annotations:17.0.0")
 
@@ -38,6 +39,12 @@ tasks.withType<ProcessResources>().configureEach {
     filteringCharset = "UTF-8"
     filesMatching("version.properties") {
         expand("project" to mapOf("version" to project.version))
+    }
+    filesMatching("update.properties") {
+        expand(
+            "sparkleAppcastUrl" to providers.gradleProperty("sparkleAppcastUrl").orElse("").get(),
+            "sparklePublicKey" to providers.gradleProperty("sparklePublicKey").orElse("").get()
+        )
     }
 }
 
@@ -66,6 +73,34 @@ tasks.named<Jar>("jar") {
         "module-info.class",
         "META-INF/versions/**/module-info.class"
     )
+}
+
+fun copySparkle4jUpdaterHelper(appBundle: java.io.File) {
+    val sparkle4jJar = configurations.runtimeClasspath.get()
+        .singleOrNull { it.name.startsWith("sparkle4j-") && it.extension == "jar" }
+        ?: throw GradleException("Sparkle4j was not found on the runtime classpath.")
+    val macOSDirectory = appBundle.resolve("Contents/MacOS")
+    macOSDirectory.mkdirs()
+    project.copy {
+        from(zipTree(sparkle4jJar)) {
+            include("sparkle4j-updater")
+        }
+        into(macOSDirectory)
+    }
+    val helper = macOSDirectory.resolve("sparkle4j-updater")
+    if (!helper.isFile || !helper.setExecutable(true, false)) {
+        throw GradleException("Could not install executable Sparkle4j helper at ${helper.absolutePath}.")
+    }
+}
+
+fun signMacOSApp(appBundle: java.io.File) {
+    val exitCode = ProcessBuilder("codesign", "--force", "--deep", "--sign", "-", appBundle.absolutePath)
+        .inheritIO()
+        .start()
+        .waitFor()
+    if (exitCode != 0) {
+        throw GradleException("Could not re-sign macOS app at ${appBundle.absolutePath}.")
+    }
 }
 
 val graalvmHome = providers.gradleProperty("graalvmHome")
@@ -166,6 +201,7 @@ tasks.register("nativeApp") {
                 resourcesDirectory.resolve("Shogun.icns").toPath(),
                 StandardCopyOption.COPY_ATTRIBUTES
             )
+            copySparkle4jUpdaterHelper(stagedApp)
 
             val codesign = file("/usr/bin/codesign")
             if (!codesign.isFile) {
@@ -265,7 +301,7 @@ tasks.register<Exec>("packageApp") {
             "--app-version", project.version.toString(),
             "--vendor", "Yusuke Yamamoto",
             "--copyright", "Yusuke Yamamoto",
-            "--add-modules", "java.base,java.desktop,java.naming",
+            "--add-modules", "java.base,java.desktop,java.logging,java.naming,java.net.http,java.prefs",
             "--jlink-options", "--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress zip-6",
             "--java-options", "-Xmx12m",
             "--java-options", "-Xms12m",
@@ -276,6 +312,15 @@ tasks.register<Exec>("packageApp") {
 
     doLast {
         val stagedOutput = requireNotNull(stagingDirectory)
+        if (System.getProperty("os.name").lowercase().contains("mac")) {
+            val stagedApp = stagedOutput.resolve("Shogun.app")
+            if (stagedApp.isDirectory) {
+                copySparkle4jUpdaterHelper(stagedApp)
+                signMacOSApp(stagedApp)
+            } else {
+                logger.lifecycle("Sparkle4j automatic updates require the macOS app-image output; no helper was added.")
+            }
+        }
         val destinationDirectory = layout.buildDirectory.dir("jpackage").get().asFile
         val buildDirectory = layout.buildDirectory.get().asFile
         val backupDirectory = Files.createTempDirectory(buildDirectory.toPath(), "jpackage-previous-").toFile()

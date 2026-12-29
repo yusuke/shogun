@@ -1310,6 +1310,9 @@
       "glob": "version.properties"
     },
     {
+      "glob": "update.properties"
+    },
+    {
       "module": "java.desktop",
       "glob": "sun/awt/resources/awt_ja_JP.properties"
     },
